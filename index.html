@@ -208,7 +208,7 @@ render();
 })();
 </script>
 <script>render(true);</script>
-<script type="module" src="./sapev-firebase.js?v=2" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=3" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -225,7 +225,7 @@ render();
   let cloudReady = false;
   let cloudError = "";
   let cloudUser = null;
-  let cloudRole = { isAdmin: false, isStaff: false, staffCup: "", email: "", uid: "" };
+  let cloudRole = { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false };
   let cloudMsg = "";
   let cloudBusy = false;
   let subscribedMode = "";
@@ -236,7 +236,13 @@ render();
   let remoteAudit = [];
   let detailCache = {};
   let seenMsgs = {};
-  let editDirtySnapshot = null;
+  let loginEmail = "";
+  let loginPw = "";
+  let regPw = "";
+  let regPw2 = "";
+  let staffDraftLabel = "";
+  let staffDraftKey = "";
+  let staffDraftCode = "";
 
   const isTyping = () => {
     const el = document.activeElement;
@@ -320,7 +326,7 @@ render();
       detailCache = {};
       if (wantMode === "staff") {
         V.rh = true;
-        V.who = { cup: cloudRole.staffCup || (cloudRole.isAdmin ? "C1-ADMIN" : cloudRole.email), adm: cloudRole.isAdmin ? 1 : 0 };
+        V.who = { cup: cloudRole.staffCup || (cloudRole.isAdmin ? "C1-ADMIN" : "RR. HH."), adm: cloudRole.isAdmin ? 1 : 0 };
         cloud.subscribeStaffApplications(
           (list) => {
             remoteApps = list;
@@ -371,20 +377,44 @@ render();
     }
   };
 
+  const userDisplayLabel = () => {
+    if (!cloudUser) return "";
+    if (cloudRole.isStaff || cloudRole.isInternal) return cloudRole.staffCup || (cloudRole.isAdmin ? "C1-ADMIN" : "RR. HH.");
+    return cloudUser.email || "";
+  };
+
   const userBar = () => {
     if (!cloudUser) return "";
     const roleTag = cloudRole.isAdmin ? " · Administrador C1" : (cloudRole.isStaff ? " · RR. HH." : "");
-    return `<div class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(cloudUser.email || "")}</b>${roleTag}</span><button class="btn l" style="padding:6px 12px" onclick="cloudSignOut()">Cerrar sesión</button></div>`;
+    return `<div class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(userDisplayLabel())}</b>${roleTag}</span><button class="btn l" style="padding:6px 12px" onclick="cloudSignOut()">Cerrar sesión</button></div>`;
   };
 
   const cloudErrorCard = () => `<div class="card"><div class="err">${esc(cloudError)}</div><div class="row"><button class="btn l" onclick="location.reload()">Reintentar</button></div></div>`;
 
-  const googleCard = (title, desc, btnLabel) => `
+  const claveLoginCard = () => `
     <div class="card">
-      <h3 style="margin-top:0">${title}</h3>
-      <p class="hint">${desc}</p>
+      <h3 style="margin-top:0">Acceso con clave</h3>
+      <p class="hint">Ingresá tu clave de Administrador C1 o la clave de miembro de RR. HH. asignada para gestionar las postulaciones desde cualquier dispositivo.</p>
+      <label>Clave de acceso</label>
+      <input id="k" type="password" placeholder="Tu clave de acceso" autocomplete="current-password" onkeydown="if(event.key=='Enter')entrar()">
       <div class="row">
-        <button class="btn v" onclick="cloudSignIn()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Ingresando..." : btnLabel}</button>
+        <button class="btn v" onclick="entrar()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Ingresando..." : "Ingresar"}</button>
+      </div>
+      ${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}
+      ${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}
+    </div>`;
+
+  const applicantLoginCard = () => `
+    <div class="card">
+      <h3 style="margin-top:0">Ingresá a tu cuenta</h3>
+      <p class="hint">Entrá con el correo y la contraseña que elegiste al enviar tu postulación para ver su estado, mensajes, perfil y credencial desde cualquier dispositivo.</p>
+      <label>Correo electrónico</label>
+      <input id="lm" type="email" placeholder="tu@correo.com" autocomplete="email" value="${esc(loginEmail)}" oninput="window.__setLoginField('email',this.value)">
+      <label>Contraseña</label>
+      <input id="lp" type="password" placeholder="Tu contraseña" autocomplete="current-password" value="${esc(loginPw)}" oninput="window.__setLoginField('pw',this.value)" onkeydown="if(event.key=='Enter')ingresarCuenta()">
+      <div class="row">
+        <button class="btn v" onclick="ingresarCuenta()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Ingresando..." : "Ingresar"}</button>
+        <button class="btn l" onclick="recuperarClave()" ${cloudBusy ? "disabled" : ""}>Olvidé mi contraseña</button>
       </div>
       ${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}
       ${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}
@@ -405,57 +435,131 @@ render();
     const st = DB.staff || [];
     const approved = DB.apps.filter(x => x.res === "ap");
     return `<div class="card">
-      <h3 style="margin-top:0">Miembros de RR. HH. (sincronizados en la nube)</h3>
-      ${st.map(s => `<p>${esc(s.cup)} · <b>${esc(s.email)}</b> · ${s.active ? "activo" : "dado de baja"} <button class="btn l" data-email="${esc(s.email)}" onclick="toggleStCloud(this.dataset.email,${s.active ? 0 : 1})">${s.active ? "Dar de baja" : "Reactivar"}</button></p>`).join("") || '<p class="hint">Todavía no hay miembros.</p>'}
+      <h3 style="margin-top:0">Miembros de RR. HH. y claves</h3>
+      ${st.map(s => `<p>${esc(s.cup)} · ${s.active ? "activo" : "clave dada de baja"} <button class="btn l" data-uid="${esc(s.uid)}" onclick="toggleStCloud(this.dataset.uid,${s.active ? 0 : 1})">${s.active ? "Dar de baja" : "Reactivar"}</button></p>`).join("") || '<p class="hint">Todavía no hay miembros.</p>'}
       <div class="g">
         <div>
           <label>Voluntario aprobado (opcional, autocompleta)</label>
           <select id="sc" onchange="fillStaffFromApp(this.value)">
             <option value="">Elegir...</option>
-            ${approved.map(x => `<option value="${esc(x.code)}">${esc(x.f.nom + " " + x.f.ape)}${x.cup ? " · C.U.P. " + esc(x.cup) : ""}</option>`).join("")}
+            ${approved.map(x => `<option value="${esc(x.code)}"${staffDraftCode === x.code ? " selected" : ""}>${esc((x.f.nom || "") + " " + (x.f.ape || ""))}${x.cup ? " · C.U.P. " + esc(x.cup) : ""}</option>`).join("")}
           </select>
         </div>
         <div>
-          <label>Correo de Google autorizado</label>
-          <input id="se" type="email" placeholder="nombre@gmail.com">
+          <label>Nombre / etiqueta</label>
+          <input id="sl" placeholder="C.U.P. / Nombre completo" value="${esc(staffDraftLabel)}" oninput="window.__setStaffDraft('label',this.value)">
         </div>
         <div>
-          <label>Nombre / etiqueta (ej. C.U.P. y nombre)</label>
-          <input id="sk" placeholder="C.U.P. / Nombre completo">
+          <label>Clave de acceso única (8+ caracteres)</label>
+          <input id="sk" placeholder="Mínimo 8 caracteres" autocomplete="off" value="${esc(staffDraftKey)}" oninput="window.__setStaffDraft('key',this.value)">
         </div>
       </div>
-      <div class="row"><button class="btn v" onclick="addSt()">Dar acceso a RR. HH.</button></div>
-      <p class="hint">El miembro ingresará en «Dirección de RR. HH.» usando su cuenta de Google desde cualquier dispositivo.</p>
+      <div class="row"><button class="btn v" onclick="addSt()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Creando acceso..." : "Dar acceso"}</button></div>
+      <p class="hint">El miembro ingresará en «Dirección de RR. HH.» únicamente con su clave desde cualquier dispositivo. No puede cambiar su clave.</p>
     </div>`;
   };
 
-  window.fillStaffFromApp = (code) => {
-    const v = DB.apps.find(x => x.code === code);
-    if (!v) return;
-    const se = $("se"), sk = $("sk");
-    if (se) se.value = (v.ownerEmail || v.f.mail || "").trim().toLowerCase();
-    if (sk) sk.value = (v.cup ? "C.U.P. " + v.cup + " · " : v.code + " · ") + (v.f.nom || "") + " " + (v.f.ape || "");
+  window.__setLoginField = (k, v) => {
+    if (k === "email") loginEmail = v;
+    else loginPw = v;
+  };
+  window.__setRegField = (k, v) => {
+    if (k === "pw") regPw = v;
+    else regPw2 = v;
+  };
+  window.__setStaffDraft = (k, v) => {
+    if (k === "label") staffDraftLabel = v;
+    else if (k === "key") staffDraftKey = v;
   };
 
-  window.cloudSignIn = async () => {
+  window.fillStaffFromApp = (code) => {
+    staffDraftCode = code;
+    const v = DB.apps.find(x => x.code === code);
+    if (!v) return;
+    staffDraftLabel = (v.cup ? "C.U.P. " + v.cup + " · " : v.code + " · ") + (v.f.nom || "") + " " + (v.f.ape || "");
+    const sl = $("sl");
+    if (sl) sl.value = staffDraftLabel;
+  };
+
+  entrar = async function () {
     if (!cloud) { V.err = "Conectando con la nube... intentá en un segundo."; return render(true); }
+    const kEl = $("k");
+    const k = kEl ? kEl.value.trim() : "";
+    if (!k) { V.err = "Ingresá tu clave de acceso."; return render(true); }
     cloudBusy = true;
     V.err = "";
     cloudMsg = "";
     render(true);
     try {
-      await cloud.signInWithGoogle();
+      await cloud.signInWithClave(k);
       cloudBusy = false;
       syncSubscriptions();
       render(true);
     } catch (e) {
       cloudBusy = false;
-      const code = e && e.code ? e.code : "";
-      V.err = code === "auth/popup-closed-by-user"
-        ? "Se cerró la ventana de inicio de sesión."
-        : code === "auth/unauthorized-domain"
-          ? `El dominio "${location.hostname}" no está autorizado en Firebase Authentication. Agregalo en Firebase Console → Authentication → Settings → Authorized domains, o usá la URL principal de la app.`
-          : "No se pudo iniciar sesión con Google. Verificá que las ventanas emergentes estén permitidas.";
+      V.err = e instanceof Error ? e.message : "Clave incorrecta o dada de baja.";
+      render(true);
+    }
+  };
+
+  window.ingresarCuenta = async () => {
+    if (!cloud) { V.err = "Conectando con la nube... intentá en un segundo."; return render(true); }
+    const em = ($("lm")?.value || loginEmail || "").trim().toLowerCase();
+    const pw = $("lp")?.value || loginPw || "";
+    loginEmail = em;
+    loginPw = pw;
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      await cloud.signInApplicant(em, pw);
+      loginPw = "";
+      cloudBusy = false;
+      syncSubscriptions();
+      render(true);
+    } catch (e) {
+      cloudBusy = false;
+      V.err = e instanceof Error ? e.message : "No se pudo iniciar sesión.";
+      render(true);
+    }
+  };
+
+  window.recuperarClave = async () => {
+    if (!cloud) { V.err = "Conectando con la nube... intentá en un segundo."; return render(true); }
+    const em = ($("lm")?.value || loginEmail || "").trim().toLowerCase();
+    loginEmail = em;
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      await cloud.sendPasswordReset(em);
+      cloudMsg = "Te enviamos un enlace a " + em + " para restablecer tu contraseña. Revisá tu bandeja de entrada y correo no deseado.";
+    } catch (e) {
+      V.err = e instanceof Error ? e.message : "No se pudo enviar el correo de recuperación.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  window.linkVolunteerAccount = async (code) => {
+    if (!cloud || !cloudRole.isAdmin) return;
+    const em = ($("lv_mail")?.value || "").trim().toLowerCase();
+    const pw = ($("lv_pw")?.value || "").trim();
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      await cloud.linkLegacyApplicantAccount(code, em, pw);
+      await cloud.addAuditLog(V.who.cup, code, "Vinculó cuenta de acceso (" + em + ")");
+      cloudMsg = "Cuenta creada y vinculada. El postulante ya puede entrar en «Seguir mi postulación» con " + em + " y la contraseña asignada.";
+    } catch (e) {
+      V.err = e instanceof Error ? e.message : "No se pudo vincular la cuenta.";
+    } finally {
+      cloudBusy = false;
       render(true);
     }
   };
@@ -469,6 +573,7 @@ render();
     V.me = null;
     V.ed = false;
     V.vk = null;
+    loginPw = "";
     await cloud.signOut();
     render(true);
   };
@@ -491,15 +596,17 @@ render();
     }
   };
 
-  window.toggleStCloud = async (email, active) => {
+  window.toggleStCloud = async (uid, active) => {
     if (!cloud || !cloudRole.isAdmin) return;
+    const member = (DB.staff || []).find(s => s.uid === uid);
     try {
-      await cloud.toggleStaffMember(email, Boolean(active));
-      await cloud.addAuditLog(V.who.cup, "-", (active ? "Reactivó" : "Dio de baja") + " acceso RR. HH. a " + email);
+      await cloud.toggleStaffMember(uid, Boolean(active));
+      await cloud.addAuditLog(V.who.cup, "-", (active ? "Reactivó" : "Dio de baja") + " clave RR. HH. de " + (member ? member.cup : uid));
+      cloudMsg = active ? "Clave reactivada." : "Clave dada de baja.";
     } catch (e) {
       V.err = "No se pudo actualizar el permiso del miembro.";
-      render(true);
     }
+    render(true);
   };
 
   window.openAppCode = (code) => {
@@ -676,15 +783,38 @@ render();
 
   send = async function () {
     if (!cloud) { V.err = "Conectando con la nube... intentá en unos segundos."; return render(true); }
+    if (cloudUser && (cloudRole.isStaff || cloudRole.isInternal)) {
+      V.err = "Estás conectado con una sesión de RR. HH. / Administrador C1. Cerrá sesión antes de enviar una postulación como voluntario.";
+      return render(true);
+    }
+    const f = { ...F() };
+    const email = (f.mail || "").trim().toLowerCase();
     if (!cloudUser) {
+      const pw = $("apw")?.value || regPw || "";
+      const pw2 = $("apw2")?.value || regPw2 || "";
+      regPw = pw;
+      regPw2 = pw2;
+      if (pw.length < 8) {
+        V.err = "Elegí una contraseña de al menos 8 caracteres para tu cuenta.";
+        return render(true);
+      }
+      if (pw !== pw2) {
+        V.err = "Las contraseñas no coinciden.";
+        return render(true);
+      }
+      cloudBusy = true;
+      V.err = "";
+      cloudMsg = "";
+      render(true);
       try {
-        await cloud.signInWithGoogle();
+        await cloud.registerOrSignInApplicant(email, pw);
       } catch (e) {
-        V.err = "Debés ingresar con Google para enviar tu postulación y poder verla desde cualquier dispositivo.";
+        cloudBusy = false;
+        V.err = e instanceof Error ? e.message : "No se pudo crear tu cuenta.";
         return render(true);
       }
     }
-    const f = { ...F() };
+
     const code = "SAPEV-" + String(Math.floor(Math.random() * 900000 + 100000));
     const appObj = {
       code, f, at: Date.now(), res: "", et: ["P", "P", "P"],
@@ -698,12 +828,14 @@ render();
     try {
       await cloud.createApplication(appObj, V.pend);
       V.pend = {};
+      regPw = "";
+      regPw2 = "";
       V.code = code;
       V.me = code;
       V.tab = "seg";
       V.f = {};
       V.step = 0;
-      cloudMsg = "Tu postulación se guardó en la nube. Podés consultarla desde cualquier dispositivo ingresando con tu cuenta de Google.";
+      cloudMsg = "Tu postulación se guardó en la nube. Podés consultarla desde cualquier dispositivo ingresando con tu correo y contraseña.";
       syncSubscriptions();
     } catch (e) {
       V.err = "No se pudo enviar tu postulación a la nube. Verificá tu conexión e intentá nuevamente.";
@@ -901,22 +1033,33 @@ render();
 
   addSt = async function () {
     if (!cloud || !cloudRole.isAdmin) return;
-    const email = ($("se")?.value || "").trim().toLowerCase();
-    const cup = ($("sk")?.value || "").trim();
-    const code = $("sc")?.value || "";
-    if (!/\S+@\S+\.\S+/.test(email) || cup.length < 3) {
-      V.err = "Ingresá un correo de Google válido y un nombre o etiqueta.";
+    const label = ($("sl")?.value || staffDraftLabel || "").trim();
+    const key = ($("sk")?.value || staffDraftKey || "").trim();
+    const code = $("sc")?.value || staffDraftCode || "";
+    staffDraftLabel = label;
+    staffDraftKey = key;
+    staffDraftCode = code;
+    if (label.length < 2 || key.length < 8) {
+      V.err = "Indicá un nombre o etiqueta y una clave única de 8 caracteres o más.";
       return render(true);
     }
-    try {
-      await cloud.saveStaffMember(email, cup, code, V.who.cup);
-      await cloud.addAuditLog(V.who.cup, "-", "Dio acceso RR. HH. a " + cup + " (" + email + ")");
-      cloudMsg = "Acceso otorgado a " + email + ".";
-      V.err = "";
-    } catch (e) {
-      V.err = "No se pudo guardar el miembro de RR. HH.";
-    }
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
     render(true);
+    try {
+      await cloud.createStaffMemberByKey(key, label, code, V.who.cup);
+      await cloud.addAuditLog(V.who.cup, "-", "Dio acceso RR. HH. a " + label);
+      staffDraftLabel = "";
+      staffDraftKey = "";
+      staffDraftCode = "";
+      cloudMsg = "Acceso otorgado a " + label + ". Ya puede ingresar en «Dirección de RR. HH.» usando su clave.";
+    } catch (e) {
+      V.err = e instanceof Error ? e.message : "No se pudo guardar el miembro de RR. HH.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
   };
 
   window.chatRH = async () => {
@@ -937,15 +1080,14 @@ render();
   seg = function () {
     if (!cloudReady) return `<h2>Seguir mi postulación / Mi perfil</h2>` + (cloudError ? cloudErrorCard() : `<div class="card"><p class="hint">Conectando con la nube...</p></div>`);
     if (!cloudUser) {
-      return `<h2>Seguir mi postulación / Mi perfil</h2>` + googleCard(
-        "Ingresá a tu cuenta",
-        "Iniciá sesión con Google para ver tus postulaciones, mensajes, perfil y credencial desde cualquier dispositivo.",
-        "Ingresar con Google"
-      );
+      return `<h2>Seguir mi postulación / Mi perfil</h2>` + applicantLoginCard();
+    }
+    if (cloudRole.isStaff || cloudRole.isInternal) {
+      return `<h2>Seguir mi postulación / Mi perfil</h2>${userBar()}<div class="card"><p>Tenés una sesión abierta de <b>${esc(userDisplayLabel())}</b>.</p><p class="hint">Para gestionar todas las postulaciones, abrí la pestaña «Dirección de RR. HH.». Si querés consultar una cuenta de postulante o voluntario, cerrá sesión primero.</p></div>`;
     }
     const bell = `<div class="row"><button class="btn l" onclick="avisos()">${window.Notification && Notification.permission === "granted" ? "🔔 Notificaciones activadas" : "🔔 Activar notificaciones"}</button></div>`;
     if (!DB.apps.length) {
-      return `<h2>Seguir mi postulación / Mi perfil</h2>${userBar()}${bell}<div class="card"><p>No hay postulaciones asociadas a <b>${esc(cloudUser.email || "")}</b>.</p><p class="hint">Podés iniciar una nueva desde la pestaña «Postularme». Si enviaste una postulación con otro correo, ingresá con esa cuenta de Google o consultá a RR. HH.</p></div>${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}`;
+      return `<h2>Seguir mi postulación / Mi perfil</h2>${userBar()}${bell}<div class="card"><p>No hay postulaciones asociadas a <b>${esc(cloudUser.email || "")}</b>.</p><p class="hint">Podés iniciar una nueva desde la pestaña «Postularme». Si enviaste una postulación con otro correo, cerrá sesión e ingresá con ese correo y contraseña, o consultá a RR. HH.</p></div>${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}`;
     }
     const switcher = DB.apps.length > 1
       ? `<div class="card"><label>Tus postulaciones</label><div class="row" style="margin-top:6px;justify-content:flex-start">${DB.apps.map(x => `<button class="btn ${x.code === V.code ? "" : "l"}" data-code="${esc(x.code)}" onclick="openAppCode(this.dataset.code)">${esc(x.code)} · ${esc(x.f.nom || "")}</button>`).join("")}</div></div>`
@@ -977,21 +1119,16 @@ render();
       <div class="card"><h3 style="margin-top:0">Lo que nos enviaste</h3>${a.res === "ap" ? `<button class="btn v" onclick="V.ed=true;V.err='';render()">Editar mis datos</button>` : '<p class="hint">🔒 Podés verlo cuando quieras. Vas a poder editarlo una vez que tu postulación sea aprobada.</p>'}<div class="g">${summary(f)}</div></div>`;
   };
 
-  const rhBase = rh;
   rh = function () {
     if (!cloudReady) return `<h2>Dirección de Recursos Humanos</h2>` + (cloudError ? cloudErrorCard() : `<div class="card"><p class="hint">Conectando con la nube...</p></div>`);
     if (!cloudUser) {
-      return `<h2>Dirección de Recursos Humanos</h2>` + googleCard(
-        "Acceso de RR. HH. y Administrador C1",
-        "Ingresá con tu cuenta de Google autorizada para ver y gestionar las postulaciones en tiempo real desde cualquier dispositivo.",
-        "Ingresar con Google (C1 / RR. HH.)"
-      );
+      return `<h2>Dirección de Recursos Humanos</h2>` + claveLoginCard();
     }
     if (!cloudRole.isStaff) {
-      return `<h2>Dirección de Recursos Humanos</h2>${userBar()}<div class="card"><div class="err">La cuenta <b>${esc(cloudUser.email || "")}</b> no tiene permisos de RR. HH. Pedile al Administrador C1 que habilite tu correo en «Miembros de RR. HH.».</div></div>`;
+      return `<h2>Dirección de Recursos Humanos</h2>${userBar()}<div class="card"><div class="err">Iniciaste sesión como postulante/voluntario. Para ingresar al panel de RR. HH., cerrá sesión e ingresá con tu clave de acceso.</div></div>`;
     }
     const adm = cloudRole.isAdmin;
-    const top = `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(V.who.cup)}</b> · ${esc(cloudUser.email || "")} ${adm ? "· Administrador C1" : "· RR. HH."}</span><button class="btn l" onclick="cloudSignOut()">Salir</button></div>`;
+    const top = `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(V.who.cup)}</b> ${adm ? "· Administrador C1" : "· RR. HH."}</span><button class="btn l" onclick="cloudSignOut()">Salir</button></div>`;
     const notices = `${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}`;
     const a = DB.apps.find(x => x.code === V.sel);
     if (!a) {
@@ -1002,9 +1139,13 @@ render();
         <div class="card"><h3>Chat interno de RR. HH.</h3><div style="max-height:260px;overflow:auto">${(DB.rhchat || []).map(m => `<div class="msg t"><b>${esc(m.u)}</b>: ${esc(m.t)}<br><span class="hint">${fmt(m.at)}</span></div>`).join("") || '<p class="hint">Sin mensajes todavía.</p>'}</div><div style="display:flex;gap:8px;margin-top:8px"><input id="chat" placeholder="Escribir al equipo" onkeydown="if(event.key=='Enter')chatRH()"><button class="btn" onclick="chatRH()">Enviar</button></div></div>`;
     }
     const f = a.f, est = f.carrera || f.titulo || f.colegio || "";
+    const linkCard = (adm && !a.ownerUid)
+      ? `<div class="card"><h3 style="margin-top:0">Cuenta de acceso del postulante</h3><p class="hint">Esta postulación fue importada y aún no tiene una contraseña vinculada para que el postulante ingrese desde cualquier dispositivo.</p><div class="g"><div><label>Correo electrónico</label><input id="lv_mail" type="email" value="${esc(a.ownerEmail || f.mail || "")}"></div><div><label>Contraseña inicial (8+ caracteres)</label><input id="lv_pw" placeholder="Mínimo 8 caracteres" autocomplete="off"></div></div><div class="row"><button class="btn v" onclick="linkVolunteerAccount('${esc(a.code)}')" ${cloudBusy ? "disabled" : ""}>Crear cuenta y vincular</button></div></div>`
+      : "";
     return `${top}${notices}
       <button class="btn l" onclick="V.sel=null;cloudMsg='';render()">← Volver</button>
       <h2 style="margin-top:12px">${esc((f.nom || "") + " " + (f.ape || ""))} <span class="pill">${esc(a.code)}</span></h2>
+      ${linkCard}
       <div class="card"><h3 style="margin-top:0">Seguimiento por etapas</h3><div class="g">${ET.map((x, i) => `<div><label>¿Pasó la ${x}?</label><select onchange="setEt(${i},this.value)" ${a.res && !adm ? "disabled" : ""}>${["SI", "NO", "P"].map(v => `<option value="${v}"${a.et[i] === v ? " selected" : ""}>${ETL[v][0].toUpperCase()}</option>`).join("")}</select></div>`).join("")}</div></div>
       <div class="card"><h3 style="margin-top:0">Decisión</h3><p>Estado: <b>${a.res === "ap" ? "Aprobada" : a.res === "re" ? "Rechazada" : "En proceso"}</b></p><div class="row" style="margin-top:0">${a.res ? "" : adm ? `<button class="btn v" onclick="dec('ap')">Aprobar postulación</button><button class="btn r" onclick="dec('re')">Rechazar postulación</button>` : '<p class="hint">Solo el administrador C1 aprueba o rechaza.</p>'}</div><div id="rm"></div></div>
       <div class="card"><h3 style="margin-top:0">Datos y credencial</h3><div class="g"><div><label>Nombres</label><input id="e1" value="${esc(f.nom)}"></div><div><label>Apellidos</label><input id="e2" value="${esc(f.ape)}"></div><div><label>Estudios / título</label><input id="e3" value="${esc(est)}"></div><div><label>Categoría</label><select id="e4">${opts([1, 2, 3, 4, 5], a.cat, "Sin asignar")}</select></div><div><label>N° de C.U.P.</label><input id="e5" value="${esc(a.cup)}"></div><div><label>Rótulo de estudios</label><select id="e8">${opts(["Estudiante", "Graduado", "Graduada"], a.rot, "Automático")}</select></div><div><label>Enlace QR (opcional)</label><input id="e7" value="${esc(a.qrUrl)}" placeholder="https://..."></div></div>
@@ -1025,15 +1166,21 @@ render();
       const a = A();
       nav.children[1].textContent = (a && a.res === "ap") ? "Mi perfil" : "Seguir mi postulación";
     }
-    if (V.tab === "form" && !cloudUser && $("app")) {
+    if (V.tab === "form" && V.step === 4 && $("app")) {
       const card = $("app").querySelector(".card");
-      if (card && V.step === 4 && !card.querySelector(".cloud-note")) {
-        const note = document.createElement("div");
-        note.className = "ok-b cloud-note";
-        note.style.marginTop = "12px";
-        note.textContent = "Al hacer clic en «ENVIAR MI POSTULACIÓN», se te pedirá ingresar con tu cuenta de Google para guardar tu postulación en la nube y acceder desde cualquier dispositivo.";
+      if (card && !card.querySelector(".cloud-auth-box")) {
+        const box = document.createElement("div");
+        box.className = "cloud-auth-box";
+        box.style.marginTop = "14px";
+        if (!cloudUser) {
+          box.innerHTML = `<div class="ok-b" style="margin-bottom:8px">Creá una contraseña para tu cuenta. Con tu correo (<b>${esc((F().mail || "").trim().toLowerCase() || "el que cargaste en el paso 1")}</b>) y esta contraseña vas a poder seguir tu postulación desde cualquier dispositivo.</div><div class="g"><div><label>Contraseña (mín. 8 caracteres)</label><input id="apw" type="password" autocomplete="new-password" value="${esc(regPw)}" oninput="window.__setRegField('pw',this.value)"></div><div><label>Repetir contraseña</label><input id="apw2" type="password" autocomplete="new-password" value="${esc(regPw2)}" oninput="window.__setRegField('pw2',this.value)"></div></div>`;
+        } else if (cloudRole.isStaff || cloudRole.isInternal) {
+          box.innerHTML = `<div class="err">Estás conectado como <b>${esc(userDisplayLabel())}</b>. Cerrá sesión antes de enviar una postulación como voluntario.</div><div class="row" style="margin-top:8px"><button class="btn l" onclick="cloudSignOut()">Cerrar sesión</button></div>`;
+        } else {
+          box.innerHTML = `<div class="ok-b">Tu postulación quedará asociada a tu cuenta <b>${esc(cloudUser.email || "")}</b>.</div>`;
+        }
         const row = card.querySelector(".row");
-        if (row) card.insertBefore(note, row);
+        if (row) card.insertBefore(box, row);
       }
     }
     if (V.tab === "form" && V.step === 2 && $("app")) {
@@ -1084,7 +1231,7 @@ render();
       clearTimeout(connectTimer);
       cloudReady = st.authReady;
       cloudUser = st.user;
-      cloudRole = st.role || { isAdmin: false, isStaff: false, staffCup: "", email: "", uid: "" };
+      cloudRole = st.role || { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false };
       syncSubscriptions();
       render(true);
     });

@@ -11,10 +11,6 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidEmailDocId(id) {
-      return id is string && id.size() >= 5 && id.size() <= 160 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
-    }
-
     function incoming() {
       return request.resource.data;
     }
@@ -27,33 +23,26 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
-    }
-
-    function userEmail() {
-      return request.auth.token.email.lower();
-    }
-
     function isAdmin() {
-      return isVerified() && (
-        userEmail() == 'conocimientoyciencias@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isStaff() {
       return isAdmin() || (
-        isVerified() &&
-        exists(/databases/$(database)/documents/staff_emails/$(userEmail())) &&
-        get(/databases/$(database)/documents/staff_emails/$(userEmail())).data.active == true
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/staff_uids/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff_uids/$(request.auth.uid)).data.active == true
       );
     }
 
     function isAppOwnerData(data) {
-      return isVerified() && (
-        (data.ownerUid is string && data.ownerUid == request.auth.uid) ||
-        (data.ownerEmail is string && data.ownerEmail != '' && data.ownerEmail == userEmail())
+      return isSignedIn() && (
+        (data.ownerUid is string && data.ownerUid != '' && data.ownerUid == request.auth.uid) ||
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email is string &&
+         data.ownerEmail is string &&
+         data.ownerEmail != '' &&
+         data.ownerEmail == request.auth.token.email.lower())
       );
     }
 
@@ -63,7 +52,7 @@ service cloud.firestore {
 
     function canAccessApp(appId) {
       return isStaff() || (
-        isVerified() &&
+        isSignedIn() &&
         exists(/databases/$(database)/documents/applications/$(appId)) &&
         isAppOwnerData(parentApp(appId))
       );
@@ -74,6 +63,13 @@ service cloud.firestore {
     }
 
     // ---- Validation Blueprints ----
+    function isValidAdminLock(data) {
+      return data.keys().hasAll(['ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['ownerUid', 'createdAt']) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidAdmin(data) {
       return data.keys().hasAll(['uid', 'email', 'label', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'label', 'createdAt']) &&
@@ -83,10 +79,12 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isValidStaff(data) {
-      return data.keys().hasAll(['email', 'cup', 'code', 'active', 'addedByUid', 'addedByCup', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['email', 'cup', 'code', 'active', 'addedByUid', 'addedByCup', 'createdAt', 'updatedAt']) &&
-        isStrLen(data.email, 160) &&
+    function isValidStaffUid(data) {
+      return data.keys().hasAll(['uid', 'authEmail', 'keyHash', 'cup', 'code', 'active', 'addedByUid', 'addedByCup', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'authEmail', 'keyHash', 'cup', 'code', 'active', 'addedByUid', 'addedByCup', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStrLen(data.authEmail, 160) &&
+        data.keyHash is string && data.keyHash.matches('^[a-f0-9]{64}$') &&
         isStrLen(data.cup, 200) &&
         isStrLen(data.code, 40) &&
         data.active is bool &&
@@ -235,38 +233,62 @@ service cloud.firestore {
     }
 
     // ---- Collections ----
+    match /config/admin_lock {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        !exists(/databases/$(database)/documents/config/admin_lock) &&
+        isValidAdminLock(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isAdmin() || (isVerified() && request.auth.uid == uid));
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(uid) && isValidAdmin(incoming()) && incoming().uid == uid && incoming().createdAt == request.time;
+      allow create: if isValidId(uid) &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            isSignedIn() &&
+            request.auth.uid == uid &&
+            !exists(/databases/$(database)/documents/config/admin_lock) &&
+            existsAfter(/databases/$(database)/documents/config/admin_lock) &&
+            getAfter(/databases/$(database)/documents/config/admin_lock).data.ownerUid == request.auth.uid
+          )
+        );
       allow update: if isAdmin() && isValidId(uid) && isValidAdmin(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(uid);
     }
 
-    match /staff_emails/{emailId} {
-      allow get: if isValidEmailDocId(emailId) && (isAdmin() || (isVerified() && userEmail() == emailId));
+    match /staff_uids/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
       allow list: if isAdmin();
       allow create: if isAdmin() &&
-        isValidEmailDocId(emailId) &&
-        isValidStaff(incoming()) &&
-        incoming().email == emailId &&
+        isValidId(uid) &&
+        isValidStaffUid(incoming()) &&
+        incoming().uid == uid &&
         incoming().addedByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isAdmin() &&
-        isValidEmailDocId(emailId) &&
-        isValidStaff(incoming()) &&
-        incoming().email == existing().email &&
+        isValidId(uid) &&
+        isValidStaffUid(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().authEmail == existing().authEmail &&
+        incoming().keyHash == existing().keyHash &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['active', 'cup', 'code', 'updatedAt']);
-      allow delete: if isAdmin() && isValidEmailDocId(emailId);
+      allow delete: if isAdmin() && isValidId(uid);
     }
 
     match /applications/{appId} {
       allow get: if isValidId(appId) && (isStaff() || isAppOwnerData(existing()));
       allow list: if isStaff() || isAppOwnerData(existing());
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(appId) &&
         isValidApplication(incoming()) &&
         incoming().code == appId &&
@@ -275,7 +297,8 @@ service cloud.firestore {
           // Standard applicant creation (cannot self-approve or assign credential)
           (
             incoming().ownerUid == request.auth.uid &&
-            incoming().ownerEmail == userEmail() &&
+            request.auth.token.email is string &&
+            incoming().ownerEmail == request.auth.token.email.lower() &&
             incoming().res == '' &&
             incoming().cred == false &&
             incoming().cat == '' &&
@@ -285,7 +308,7 @@ service cloud.firestore {
           // Admin legacy migration import
           isAdmin()
         );
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(appId) &&
         isValidApplication(incoming()) &&
         incoming().code == existing().code &&
@@ -305,7 +328,7 @@ service cloud.firestore {
             (existing().res == '' || incoming().et == existing().et) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['f', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'updatedAt'])
           ) ||
-          // Tier 3: Approved volunteer can edit non-identity form fields, and owner can link ownerUid if previously empty (legacy import)
+          // Tier 3: Approved volunteer can edit non-identity form fields, and verified owner can link empty ownerUid
           (
             isAppOwnerData(existing()) &&
             incoming().ownerEmail == existing().ownerEmail &&
@@ -338,7 +361,7 @@ service cloud.firestore {
       match /messages/{msgId} {
         allow get: if isValidId(appId) && isValidId(msgId) && canAccessApp(appId);
         allow list: if canAccessApp(appId);
-        allow create: if isVerified() &&
+        allow create: if isSignedIn() &&
           isValidId(appId) &&
           isValidId(msgId) &&
           isValidMessage(incoming()) &&
@@ -354,7 +377,7 @@ service cloud.firestore {
       match /history/{histId} {
         allow get: if isValidId(appId) && isValidId(histId) && canAccessApp(appId);
         allow list: if canAccessApp(appId);
-        allow create: if isVerified() &&
+        allow create: if isSignedIn() &&
           isValidId(appId) &&
           isValidId(histId) &&
           isValidHistory(incoming()) &&
@@ -406,7 +429,7 @@ service cloud.firestore {
       match /files/{fileId} {
         allow get: if isValidId(appId) && isValidId(fileId) && canAccessApp(appId);
         allow list: if canAccessApp(appId);
-        allow create: if isVerified() &&
+        allow create: if isSignedIn() &&
           isValidId(appId) &&
           isValidId(fileId) &&
           isValidFileMeta(incoming()) &&
@@ -425,7 +448,7 @@ service cloud.firestore {
         match /chunks/{chunkId} {
           allow get: if isValidId(appId) && isValidId(fileId) && isValidId(chunkId) && canAccessApp(appId);
           allow list: if canAccessApp(appId);
-          allow create: if isVerified() &&
+          allow create: if isSignedIn() &&
             isValidId(appId) &&
             isValidId(fileId) &&
             isValidId(chunkId) &&

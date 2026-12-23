@@ -1,9 +1,10 @@
-import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js";
+import { initializeApp, getApps, getApp, deleteApp } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js";
 import {
   getAuth,
-  GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut as fbSignOut,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js";
 import {
@@ -16,6 +17,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  writeBatch,
   query,
   where,
   orderBy,
@@ -24,7 +26,8 @@ import {
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js";
 
-const BOOTSTRAP_ADMIN_EMAIL = "conocimientoyciencias@gmail.com";
+const ADMIN_KEY_HASH = "c942d5f599addda517c2e976da30642aeb36e92b86b732d389f0c1e9ac8b3f08";
+const ADMIN_AUTH_EMAIL = "c1-admin@sapev-fcyc.firebaseapp.com";
 const CHUNK_SIZE = 580000;
 const MAX_CHUNKS = 8;
 
@@ -54,13 +57,11 @@ try {
 }
 
 window.__sapevStage = "init-firebase";
-let app, db, auth, googleProvider;
+let app, db, auth;
 try {
   app = getApps().length ? getApp() : initializeApp(cfg);
   db = getFirestore(app, cfg.firestoreDatabaseId);
   auth = getAuth(app);
-  googleProvider = new GoogleAuthProvider();
-  googleProvider.setCustomParameters({ prompt: "select_account" });
 } catch (err) {
   const msg = "Error al inicializar Firebase: " + (err instanceof Error ? err.message : String(err));
   window.SapevCloudError = msg;
@@ -101,6 +102,49 @@ async function testConnection() {
 }
 if (typeof window !== "undefined") {
   testConnection();
+}
+
+async function sha256Hex(value) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value ?? "")));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function staffAuthEmailFromHash(keyHash) {
+  return `staff-${keyHash.slice(0, 20)}@sapev-fcyc.firebaseapp.com`;
+}
+
+function isInternalAuthEmail(email) {
+  const e = String(email || "").trim().toLowerCase();
+  return e === ADMIN_AUTH_EMAIL || /^staff-[a-f0-9]{20}@sapev-fcyc\.firebaseapp\.com$/.test(e);
+}
+
+function friendlyAuthError(err) {
+  const code = err && err.code ? String(err.code) : "";
+  if (code === "auth/operation-not-allowed") {
+    return "El acceso por clave y contraseña aún no está activado en Firebase. Habilitá «Correo electrónico / contraseña» en Firebase Console → Authentication → Sign-in method.";
+  }
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+    return "Clave o correo/contraseña incorrectos.";
+  }
+  if (code === "auth/email-already-in-use") {
+    return "Ya existe una cuenta registrada con ese correo electrónico.";
+  }
+  if (code === "auth/weak-password") {
+    return "La contraseña debe tener al menos 8 caracteres.";
+  }
+  if (code === "auth/invalid-email") {
+    return "El correo electrónico no es válido.";
+  }
+  if (code === "auth/too-many-requests") {
+    return "Demasiados intentos seguidos. Esperá unos minutos e intentá de nuevo.";
+  }
+  if (code === "auth/network-request-failed") {
+    return "Sin conexión a internet. Verificá tu red e intentá nuevamente.";
+  }
+  if (code === "auth/unauthorized-domain") {
+    return `El dominio "${location.hostname}" no está autorizado en Firebase Authentication.`;
+  }
+  return err instanceof Error ? err.message : "No se pudo iniciar sesión.";
 }
 
 function makeId(prefix = "id") {
@@ -265,7 +309,7 @@ function dataUrlToBlob(dataUrl) {
 let state = {
   authReady: false,
   user: null,
-  role: { isAdmin: false, isStaff: false, staffCup: "", email: "", uid: "" },
+  role: { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false },
 };
 
 let activeUnsubs = [];
@@ -287,33 +331,56 @@ function clearList(list) {
 }
 
 async function resolveUserRole(user) {
-  if (!user || !user.email || !user.emailVerified) {
-    return { isAdmin: false, isStaff: false, staffCup: "", email: user?.email?.toLowerCase() || "", uid: user?.uid || "" };
+  if (!user) {
+    return { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false };
   }
-  const emailLower = user.email.toLowerCase();
-  let isAdmin = emailLower === BOOTSTRAP_ADMIN_EMAIL;
-  if (!isAdmin) {
-    try {
-      const admSnap = await getDoc(doc(db, "admins", user.uid));
-      if (admSnap.exists()) isAdmin = true;
-    } catch (_e) {}
-  }
-  if (isAdmin) {
-    return { isAdmin: true, isStaff: true, staffCup: "C1-ADMIN", email: emailLower, uid: user.uid };
-  }
+  const emailLower = user.email ? user.email.toLowerCase() : "";
+  const isInternal = isInternalAuthEmail(emailLower);
+
   try {
-    const stSnap = await getDoc(doc(db, "staff_emails", emailLower));
-    if (stSnap.exists() && stSnap.data()?.active === true) {
+    const admSnap = await getDoc(doc(db, "admins", user.uid));
+    if (admSnap.exists()) {
+      const d = admSnap.data() || {};
       return {
-        isAdmin: false,
+        isAdmin: true,
         isStaff: true,
-        staffCup: stSnap.data().cup || emailLower,
+        inactiveStaff: false,
+        staffCup: d.label || "C1-ADMIN",
         email: emailLower,
         uid: user.uid,
+        isInternal,
       };
     }
   } catch (_e) {}
-  return { isAdmin: false, isStaff: false, staffCup: "", email: emailLower, uid: user.uid };
+
+  try {
+    const stSnap = await getDoc(doc(db, "staff_uids", user.uid));
+    if (stSnap.exists()) {
+      const d = stSnap.data() || {};
+      if (d.active === true) {
+        return {
+          isAdmin: false,
+          isStaff: true,
+          inactiveStaff: false,
+          staffCup: d.cup || "RR. HH.",
+          email: emailLower,
+          uid: user.uid,
+          isInternal,
+        };
+      }
+      return {
+        isAdmin: false,
+        isStaff: false,
+        inactiveStaff: true,
+        staffCup: d.cup || "",
+        email: emailLower,
+        uid: user.uid,
+        isInternal,
+      };
+    }
+  } catch (_e) {}
+
+  return { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: emailLower, uid: user.uid, isInternal };
 }
 
 function notifyAuth() {
@@ -324,6 +391,32 @@ function notifyAuth() {
       console.error(e);
     }
   }
+}
+
+async function ensureAdminBootstrap(user) {
+  const admRef = doc(db, "admins", user.uid);
+  const admSnap = await getDoc(admRef).catch(() => null);
+  if (admSnap && admSnap.exists()) return true;
+
+  const lockRef = doc(db, "config", "admin_lock");
+  const lockSnap = await getDoc(lockRef).catch(() => null);
+  if (lockSnap && lockSnap.exists()) {
+    return lockSnap.data()?.ownerUid === user.uid;
+  }
+
+  const batch = writeBatch(db);
+  batch.set(lockRef, {
+    ownerUid: user.uid,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(admRef, {
+    uid: user.uid,
+    email: ADMIN_AUTH_EMAIL,
+    label: "C1-ADMIN",
+    createdAt: serverTimestamp(),
+  });
+  await batch.commit();
+  return true;
 }
 
 window.__sapevStage = "waiting-auth";
@@ -347,11 +440,13 @@ onAuthStateChanged(auth, async (user) => {
   state.user = user;
   window.__sapevStage = "resolving-role";
   const defaultRole = {
-    isAdmin: Boolean(user && user.emailVerified && user.email && user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL),
-    isStaff: Boolean(user && user.emailVerified && user.email && user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL),
-    staffCup: user && user.email && user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ? "C1-ADMIN" : "",
+    isAdmin: false,
+    isStaff: false,
+    inactiveStaff: false,
+    staffCup: "",
     email: user?.email?.toLowerCase() || "",
     uid: user?.uid || "",
+    isInternal: isInternalAuthEmail(user?.email || ""),
   };
   try {
     state.role = await withTimeout(resolveUserRole(user), 4000, defaultRole);
@@ -370,6 +465,8 @@ export const SapevCloud = {
   getUser: () => state.user,
   getRole: () => state.role,
   isReady: () => state.authReady,
+  friendlyAuthError,
+  sha256Hex,
 
   onAuthChange(cb) {
     authCallbacks.push(cb);
@@ -379,13 +476,175 @@ export const SapevCloud = {
     };
   },
 
-  async signInWithGoogle() {
-    const res = await signInWithPopup(auth, googleProvider);
+  async signInWithClave(claveRaw) {
+    const clave = String(claveRaw || "").trim();
+    if (!clave) throw new Error("Ingresá tu clave de acceso.");
+    const keyHash = await sha256Hex(clave);
+
+    if (keyHash === ADMIN_KEY_HASH) {
+      let user = null;
+      try {
+        const res = await signInWithEmailAndPassword(auth, ADMIN_AUTH_EMAIL, clave);
+        user = res.user;
+      } catch (err) {
+        const code = err && err.code ? err.code : "";
+        if (code === "auth/operation-not-allowed") {
+          throw new Error(friendlyAuthError(err));
+        }
+        if (code === "auth/user-not-found" || code === "auth/invalid-credential") {
+          try {
+            const res = await createUserWithEmailAndPassword(auth, ADMIN_AUTH_EMAIL, clave);
+            user = res.user;
+          } catch (createErr) {
+            if (createErr && createErr.code === "auth/email-already-in-use") {
+              throw new Error("No se pudo validar la clave de Administrador C1.");
+            }
+            throw new Error(friendlyAuthError(createErr));
+          }
+        } else {
+          throw new Error(friendlyAuthError(err));
+        }
+      }
+
+      try {
+        const ok = await ensureAdminBootstrap(user);
+        if (!ok) {
+          await fbSignOut(auth);
+          throw new Error("El rol de Administrador C1 ya está vinculado a otra cuenta.");
+        }
+      } catch (bootErr) {
+        await fbSignOut(auth);
+        throw bootErr instanceof Error ? bootErr : new Error("No se pudo inicializar el acceso de Administrador C1.");
+      }
+
+      state.user = user;
+      state.role = await resolveUserRole(user);
+      state.authReady = true;
+      notifyAuth();
+      return state;
+    }
+
+    const staffEmail = staffAuthEmailFromHash(keyHash);
+    let res;
+    try {
+      res = await signInWithEmailAndPassword(auth, staffEmail, clave);
+    } catch (err) {
+      const code = err && err.code ? err.code : "";
+      if (code === "auth/operation-not-allowed") {
+        throw new Error(friendlyAuthError(err));
+      }
+      if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password") {
+        throw new Error("Clave incorrecta o dada de baja.");
+      }
+      throw new Error(friendlyAuthError(err));
+    }
+
+    const role = await resolveUserRole(res.user);
+    if (!role.isStaff) {
+      await fbSignOut(auth);
+      throw new Error(role.inactiveStaff ? "Tu clave de acceso fue dada de baja por el Administrador C1." : "Clave incorrecta o dada de baja.");
+    }
+
     state.user = res.user;
-    state.role = await resolveUserRole(res.user);
+    state.role = role;
     state.authReady = true;
     notifyAuth();
     return state;
+  },
+
+  async signInApplicant(emailRaw, passwordRaw) {
+    const email = String(emailRaw || "").trim().toLowerCase();
+    const password = String(passwordRaw || "");
+    if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Ingresá un correo electrónico válido.");
+    if (!password) throw new Error("Ingresá tu contraseña.");
+    try {
+      const res = await signInWithEmailAndPassword(auth, email, password);
+      state.user = res.user;
+      state.role = await resolveUserRole(res.user);
+      state.authReady = true;
+      notifyAuth();
+      return state;
+    } catch (err) {
+      throw new Error(friendlyAuthError(err));
+    }
+  },
+
+  async registerOrSignInApplicant(emailRaw, passwordRaw) {
+    const email = String(emailRaw || "").trim().toLowerCase();
+    const password = String(passwordRaw || "");
+    if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Ingresá un correo electrónico válido.");
+    if (password.length < 8) throw new Error("La contraseña debe tener al menos 8 caracteres.");
+    try {
+      const res = await createUserWithEmailAndPassword(auth, email, password);
+      state.user = res.user;
+      state.role = await resolveUserRole(res.user);
+      state.authReady = true;
+      notifyAuth();
+      return state;
+    } catch (err) {
+      if (err && err.code === "auth/email-already-in-use") {
+        try {
+          const res = await signInWithEmailAndPassword(auth, email, password);
+          state.user = res.user;
+          state.role = await resolveUserRole(res.user);
+          state.authReady = true;
+          notifyAuth();
+          return state;
+        } catch (signErr) {
+          if (signErr && (signErr.code === "auth/invalid-credential" || signErr.code === "auth/wrong-password")) {
+            throw new Error("Ya existe una cuenta con ese correo. Ingresá la contraseña correcta o restablecela en «Seguir mi postulación».");
+          }
+          throw new Error(friendlyAuthError(signErr));
+        }
+      }
+      throw new Error(friendlyAuthError(err));
+    }
+  },
+
+  async sendPasswordReset(emailRaw) {
+    const email = String(emailRaw || "").trim().toLowerCase();
+    if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Ingresá tu correo electrónico para recuperar la contraseña.");
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err) {
+      throw new Error(friendlyAuthError(err));
+    }
+  },
+
+  async linkLegacyApplicantAccount(appCode, emailRaw, tempPasswordRaw) {
+    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede vincular cuentas.");
+    const email = String(emailRaw || "").trim().toLowerCase();
+    const password = String(tempPasswordRaw || "").trim();
+    if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Correo electrónico inválido.");
+    if (password.length < 8) throw new Error("La contraseña inicial debe tener al menos 8 caracteres.");
+
+    const secApp = initializeApp(cfg, `volCreator_${Date.now()}`);
+    const secAuth = getAuth(secApp);
+    let newUid = "";
+    try {
+      const cred = await createUserWithEmailAndPassword(secAuth, email, password);
+      newUid = cred.user.uid;
+    } catch (err) {
+      if (err && err.code === "auth/email-already-in-use") {
+        throw new Error("Ya existe una cuenta con ese correo electrónico. El postulante puede ingresar con su contraseña o usar «Olvidé mi contraseña».");
+      }
+      throw new Error(friendlyAuthError(err));
+    } finally {
+      await fbSignOut(secAuth).catch(() => {});
+      await deleteApp(secApp).catch(() => {});
+    }
+
+    const path = `applications/${appCode}`;
+    try {
+      await updateDoc(doc(db, "applications", appCode), {
+        ownerUid: newUid,
+        ownerEmail: email,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+    return newUid;
   },
 
   async signOut() {
@@ -438,8 +697,8 @@ export const SapevCloud = {
   subscribeOwnApplications(onUpdate, onError) {
     clearList(activeUnsubs);
     const user = auth.currentUser;
-    if (!user || !user.emailVerified || !user.email) return;
-    const emailLower = user.email.toLowerCase();
+    if (!user) return;
+    const emailLower = user.email ? user.email.toLowerCase() : "";
     const byUid = new Map();
     const byEmail = new Map();
 
@@ -447,19 +706,19 @@ export const SapevCloud = {
       const merged = new Map([...byEmail, ...byUid]);
       const list = [...merged.values()].sort((a, b) => (b.at || 0) - (a.at || 0));
       onUpdate(list);
-      for (const item of list) {
-        if (!item.ownerUid && item.ownerEmail === emailLower) {
-          updateDoc(doc(db, "applications", item.code), {
-            ownerUid: user.uid,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
+      if (user.emailVerified && emailLower) {
+        for (const item of list) {
+          if (!item.ownerUid && item.ownerEmail === emailLower) {
+            updateDoc(doc(db, "applications", item.code), {
+              ownerUid: user.uid,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
         }
       }
     };
 
     const q1 = query(collection(db, "applications"), where("ownerUid", "==", user.uid), limit(50));
-    const q2 = query(collection(db, "applications"), where("ownerEmail", "==", emailLower), limit(50));
-
     activeUnsubs.push(
       onSnapshot(
         q1,
@@ -478,23 +737,26 @@ export const SapevCloud = {
       )
     );
 
-    activeUnsubs.push(
-      onSnapshot(
-        q2,
-        (snap) => {
-          byEmail.clear();
-          snap.docs.forEach((d) => {
-            const appItem = docToApp(d);
-            byEmail.set(appItem.code, appItem);
-          });
-          emit();
-        },
-        (err) => {
-          if (onError) onError(err);
-          handleFirestoreError(err, OperationType.LIST, "applications");
-        }
-      )
-    );
+    if (user.emailVerified && emailLower) {
+      const q2 = query(collection(db, "applications"), where("ownerEmail", "==", emailLower), limit(50));
+      activeUnsubs.push(
+        onSnapshot(
+          q2,
+          (snap) => {
+            byEmail.clear();
+            snap.docs.forEach((d) => {
+              const appItem = docToApp(d);
+              byEmail.set(appItem.code, appItem);
+            });
+            emit();
+          },
+          (err) => {
+            if (onError) onError(err);
+            handleFirestoreError(err, OperationType.LIST, "applications");
+          }
+        )
+      );
+    }
   },
 
   subscribeAppDetails(code, includeInternalNotes, onUpdate) {
@@ -586,9 +848,9 @@ export const SapevCloud = {
     if (state.role.isAdmin) {
       rhUnsubs.push(
         onSnapshot(
-          query(collection(db, "staff_emails"), limit(100)),
+          query(collection(db, "staff_uids"), limit(100)),
           (s) => onStaff(s.docs.map((d) => d.data())),
-          (err) => handleFirestoreError(err, OperationType.LIST, "staff_emails")
+          (err) => handleFirestoreError(err, OperationType.LIST, "staff_uids")
         )
       );
     }
@@ -596,8 +858,8 @@ export const SapevCloud = {
 
   async createApplication(appObj, pendingFilesMap = {}) {
     const user = auth.currentUser;
-    if (!user || !user.emailVerified || !user.email) {
-      throw new Error("Debés ingresar con Google antes de enviar tu postulación.");
+    if (!user || !user.email) {
+      throw new Error("Creá tu cuenta o iniciá sesión antes de enviar tu postulación.");
     }
     const path = `applications/${appObj.code}`;
     const payload = toAppPayload(appObj, user.uid, user.email.toLowerCase(), true);
@@ -616,14 +878,9 @@ export const SapevCloud = {
 
     const fileEntries = Object.entries(pendingFilesMap || {});
     if (fileEntries.length) {
-      const filesMeta = payload.f.files ? { ...payload.f.files } : {};
       for (const [k, fileBlob] of fileEntries) {
-        const uploaded = await this.uploadFile(appObj.code, k, fileBlob);
-        if (uploaded) {
-          filesMeta[k] = uploaded;
-        }
+        await this.uploadFile(appObj.code, k, fileBlob);
       }
-      // Note: applicant cannot update f before approval, so we keep fileId predictable (`file_${k}`)!
     }
     return appObj.code;
   },
@@ -810,15 +1067,43 @@ export const SapevCloud = {
     }
   },
 
-  async saveStaffMember(email, cup, code, addedByCup) {
+  async createStaffMemberByKey(claveRaw, cup, code, addedByCup) {
     const user = auth.currentUser;
-    const emailLower = String(email || "").trim().toLowerCase();
-    if (!user || !emailLower) throw new Error("Correo electrónico inválido.");
-    const path = `staff_emails/${emailLower}`;
+    if (!user || !state.role.isAdmin) throw new Error("Solo el Administrador C1 puede otorgar accesos de RR. HH.");
+    const clave = String(claveRaw || "").trim();
+    const label = String(cup || "").trim();
+    if (clave.length < 8) throw new Error("La clave de acceso debe tener al menos 8 caracteres.");
+    if (label.length < 2) throw new Error("Indicá el nombre o etiqueta del miembro de RR. HH.");
+
+    const keyHash = await sha256Hex(clave);
+    if (keyHash === ADMIN_KEY_HASH) {
+      throw new Error("No podés reutilizar la clave del Administrador C1.");
+    }
+    const authEmail = staffAuthEmailFromHash(keyHash);
+
+    const secApp = initializeApp(cfg, `staffCreator_${Date.now()}`);
+    const secAuth = getAuth(secApp);
+    let newUid = "";
     try {
-      await setDoc(doc(db, "staff_emails", emailLower), {
-        email: clip(emailLower, 160),
-        cup: clip(cup, 200),
+      const cred = await createUserWithEmailAndPassword(secAuth, authEmail, clave);
+      newUid = cred.user.uid;
+    } catch (err) {
+      if (err && err.code === "auth/email-already-in-use") {
+        throw new Error("Esa clave ya está en uso. Elegí otra clave única.");
+      }
+      throw new Error(friendlyAuthError(err));
+    } finally {
+      await fbSignOut(secAuth).catch(() => {});
+      await deleteApp(secApp).catch(() => {});
+    }
+
+    const path = `staff_uids/${newUid}`;
+    try {
+      await setDoc(doc(db, "staff_uids", newUid), {
+        uid: newUid,
+        authEmail,
+        keyHash,
+        cup: clip(label, 200),
         code: clip(code || "", 40),
         active: true,
         addedByUid: user.uid,
@@ -829,13 +1114,15 @@ export const SapevCloud = {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
+    return newUid;
   },
 
-  async toggleStaffMember(email, active) {
-    const emailLower = String(email || "").trim().toLowerCase();
-    const path = `staff_emails/${emailLower}`;
+  async toggleStaffMember(uid, active) {
+    const cleanUid = String(uid || "").trim();
+    if (!cleanUid) throw new Error("ID de miembro inválido.");
+    const path = `staff_uids/${cleanUid}`;
     try {
-      await updateDoc(doc(db, "staff_emails", emailLower), {
+      await updateDoc(doc(db, "staff_uids", cleanUid), {
         active: Boolean(active),
         updatedAt: serverTimestamp(),
       });

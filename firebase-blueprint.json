@@ -1,5 +1,15 @@
 {
   "entities": {
+    "AdminLock": {
+      "title": "AdminLock",
+      "description": "Immutable singleton lock ensuring only one initial C1 administrator bootstrap can ever occur.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "createdAt"]
+    },
     "AdminUser": {
       "title": "AdminUser",
       "description": "Authorized C1 administrator allowed to manage HR staff, approve/reject applications, and delete records.",
@@ -12,12 +22,14 @@
       },
       "required": ["uid", "email", "label", "createdAt"]
     },
-    "StaffMember": {
-      "title": "StaffMember",
-      "description": "HR team member authorized by C1 Admin to review applications, chat internally, and upload certifications.",
+    "StaffUidMember": {
+      "title": "StaffUidMember",
+      "description": "HR team member authorized by C1 Admin using a unique access key (keyHash only, never plaintext).",
       "type": "object",
       "properties": {
-        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "keyHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "cup": { "type": "string", "maxLength": 200 },
         "code": { "type": "string", "maxLength": 40 },
         "active": { "type": "boolean" },
@@ -26,7 +38,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email", "cup", "code", "active", "addedByUid", "addedByCup", "createdAt", "updatedAt"]
+      "required": ["uid", "authEmail", "keyHash", "cup", "code", "active", "addedByUid", "addedByCup", "createdAt", "updatedAt"]
     },
     "Application": {
       "title": "Application",
@@ -176,13 +188,17 @@
     }
   },
   "firestore": {
+    "/config/admin_lock": {
+      "schema": { "$ref": "#/entities/AdminLock" },
+      "description": "Singleton immutable lock claiming the first C1 administrator UID."
+    },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "C1 administrators allowed full system access."
     },
-    "/staff_emails/{emailId}": {
-      "schema": { "$ref": "#/entities/StaffMember" },
-      "description": "HR staff allowlist keyed by lowercase verified email."
+    "/staff_uids/{uid}": {
+      "schema": { "$ref": "#/entities/StaffUidMember" },
+      "description": "HR staff allowlist keyed by Firebase Auth UID."
     },
     "/applications/{appId}": {
       "schema": { "$ref": "#/entities/Application" },
