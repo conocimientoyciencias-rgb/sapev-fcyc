@@ -159,6 +159,14 @@ function clip(val, maxLen) {
   return String(val ?? "").slice(0, maxLen);
 }
 
+function normalizeStrList(val) {
+  if (Array.isArray(val)) return val.slice(0, 30).map((x) => clip(x, 120)).filter(Boolean);
+  if (typeof val === "string" && val.trim()) {
+    return val.split(/,(?![^()]*\))/).map((x) => clip(x.trim(), 120)).filter(Boolean).slice(0, 30);
+  }
+  return [];
+}
+
 function sanitizeForm(raw) {
   const f = raw && typeof raw === "object" ? raw : {};
   const out = {};
@@ -181,8 +189,10 @@ function sanitizeForm(raw) {
         }
       }
       out.files = cleanFiles;
-    } else if (k === "prefs" || k === "habs") {
-      out[k] = Array.isArray(v) ? v.slice(0, 30).map((x) => clip(x, 120)) : [];
+    } else if (k === "prefs" || k === "hab" || k === "fr" || k === "habs") {
+      out[k] = normalizeStrList(v);
+    } else if (Array.isArray(v)) {
+      out[k] = normalizeStrList(v);
     } else if (typeof v === "boolean" || typeof v === "number") {
       out[k] = v;
     } else if (v != null) {
@@ -231,11 +241,15 @@ function toAppPayload(appObj, ownerUid, ownerEmail, isCreate) {
 
 function docToApp(snap) {
   const d = snap.data() || {};
+  const f = d.f && typeof d.f === "object" ? { ...d.f } : {};
+  if ("prefs" in f) f.prefs = normalizeStrList(f.prefs);
+  if ("hab" in f) f.hab = normalizeStrList(f.hab);
+  if ("fr" in f) f.fr = normalizeStrList(f.fr);
   return {
     code: d.code || snap.id,
     ownerUid: d.ownerUid || "",
     ownerEmail: d.ownerEmail || "",
-    f: d.f && typeof d.f === "object" ? { ...d.f } : {},
+    f,
     at: Number(d.at) || Date.now(),
     res: d.res || "",
     et: normalizeEt(d.et),
@@ -793,7 +807,7 @@ export const SapevCloud = {
       onSnapshot(
         query(collection(db, `${base}/sanctions`), orderBy("at", "asc"), limit(100)),
         (s) => {
-          snapData.san = s.docs.map((d) => d.data());
+          snapData.san = s.docs.map((d) => ({ ...d.data(), id: d.id }));
           push();
         },
         (err) => handleFirestoreError(err, OperationType.LIST, `${base}/sanctions`)
@@ -804,7 +818,7 @@ export const SapevCloud = {
       onSnapshot(
         query(collection(db, `${base}/certifications`), orderBy("at", "asc"), limit(100)),
         (s) => {
-          snapData.cert = s.docs.map((d) => d.data());
+          snapData.cert = s.docs.map((d) => ({ ...d.data(), id: d.id }));
           push();
         },
         (err) => handleFirestoreError(err, OperationType.LIST, `${base}/certifications`)
@@ -1007,6 +1021,37 @@ export const SapevCloud = {
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  },
+
+  async deleteSanction(code, sanId) {
+    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede eliminar sanciones.");
+    if (!code || !sanId) throw new Error("Identificador de sanción inválido.");
+    const path = `applications/${code}/sanctions/${sanId}`;
+    try {
+      await deleteDoc(doc(db, "applications", code, "sanctions", sanId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  },
+
+  async deleteCertification(code, certId, fileId) {
+    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede eliminar certificaciones.");
+    if (!code || !certId) throw new Error("Identificador de certificación inválido.");
+    const path = `applications/${code}/certifications/${certId}`;
+    try {
+      if (fileId) {
+        const chSnap = await getDocs(query(collection(db, `applications/${code}/files/${fileId}/chunks`), limit(MAX_CHUNKS))).catch(() => null);
+        if (chSnap) {
+          for (const cd of chSnap.docs) {
+            await deleteDoc(cd.ref).catch(() => {});
+          }
+        }
+        await deleteDoc(doc(db, "applications", code, "files", fileId)).catch(() => {});
+      }
+      await deleteDoc(doc(db, "applications", code, "certifications", certId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
     }
   },
 

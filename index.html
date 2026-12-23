@@ -104,8 +104,180 @@ DB.apps.push({code,f,at:Date.now(),res:"",et:["P","P","P"],cat:"",cup:"",cargos:
 Object.entries(V.pend).forEach(([k,b])=>fput(code+"|"+k,b));V.pend={};save();V.code=code;V.tab="seg";V.f={};V.step=0;render()}
 const A=()=>DB.apps.find(a=>a.code==V.code);
 function etapas(a){return `<div class="g">${ET.map((x,i)=>{const s=ETL[a.et[i]];return `<div style="margin:6px 0"><b>${x}</b><br><span class="pill" style="background:${s[3]};color:${s[2]}">${s[1]} ${s[0]}</span></div>`}).join("")}</div>`}
-const credCard=a=>credCard0(a)+`<button class="btn v" style="margin:10px 0" onclick="dlCred('${a.code}')">Descargar credencial (PNG)</button>`;
-async function dlCred(c){const cv=await html2canvas($("cr_"+c),{scale:2,backgroundColor:null,useCORS:true}),l=document.createElement("a");l.download="credencial-"+c+".png";l.href=cv.toDataURL("image/png");l.click()}
+const credCard=a=>credCard0(a)+`<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:10px 0"><button class="btn v" onclick="dlCred('${esc(a.code)}')">Descargar credencial (PNG)</button><button class="btn" onclick="dlCredPdf('${esc(a.code)}')">Descargar credencial (PDF - formato A6)</button></div>`;
+async function _loadCredImg(src){return new Promise(res=>{if(!src)return res(null);const im=new Image();if(!/^data:/i.test(src))im.crossOrigin="anonymous";im.onload=()=>res(im);im.onerror=()=>res(null);im.src=src})}
+function _wrapRichLines(ctx,segs,maxW){const words=[];segs.forEach(s=>{const parts=String(s.t||"").split(/(\s+)/);parts.forEach(p=>{if(p)words.push({t:p,b:!!s.b})})});const lines=[[]];let lw=0;const setF=b=>{ctx.font=(b?"700 ":"400 ")+ctx._fSz+"px \"Open Sans\",system-ui,sans-serif"};words.forEach(w=>{const isSp=/^\s+$/.test(w.t);if(isSp&&!lines[lines.length-1].length)return;setF(w.b);const ww=ctx.measureText(w.t).width;if(!isSp&&lw>0&&lw+ww>maxW){const cur=lines[lines.length-1];while(cur.length&&/^\s+$/.test(cur[cur.length-1].t))cur.pop();lines.push([w]);lw=ww}else{lines[lines.length-1].push(w);lw+=ww}});return lines}
+async function renderCredCanvas(c){
+  const a=DB.apps.find(x=>x.code==c);if(!a)throw new Error("No se encontró la credencial.");
+  if(document.fonts&&document.fonts.ready)try{await document.fonts.ready}catch(_e){}
+  const W=1240,H=1754,cv=document.createElement("canvas");cv.width=W;cv.height=H;
+  const ctx=cv.getContext("2d");
+  // Background matching .cr + BG SVG
+  ctx.fillStyle="#dbeae2";ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="#dfe8fd";
+  ctx.fill(new Path2D("M0 124H330Q250 400 175 530Q90 590 0 596Z"));
+  ctx.fill(new Path2D("M1005 650Q1010 520 975 440Q1010 520 1065 530Q1100 590 1240 596V1754H560Q980 1300 1005 650Z"));
+  ctx.fillStyle="#fcfdff";
+  ctx.fill(new Path2D("M330 124H905Q990 400 1005 650Q1010 1050 640 1754H600Q230 1050 235 650Q250 400 330 124Z"));
+  // Header bar (.hd)
+  const n=a.cat||1,hdH=H*0.071;
+  ctx.fillStyle=CAT[n]||"#111111";ctx.fillRect(0,0,W,hdH);
+  const hdTxt=`C${n}${n!=1&&a.cup?" - C.U.P. N° "+a.cup:""}`;
+  ctx.fillStyle="#fff";ctx.textBaseline="middle";ctx.textAlign="left";
+  ctx.font="700 "+(W*0.048)+"px \"Open Sans\",system-ui,sans-serif";
+  ctx.fillText(hdTxt,W*0.012,hdH/2);
+  // Top-center wheel icon (.wh)
+  const whS=W*0.10,whCx=W/2,whCy=whS/2,whSc=whS/100;
+  ctx.save();ctx.translate(whCx,whCy);ctx.strokeStyle="#fff";ctx.lineCap="round";
+  ctx.lineWidth=4*whSc;ctx.beginPath();ctx.arc(0,0,47*whSc,0,Math.PI*2);ctx.stroke();
+  ctx.lineWidth=3*whSc;ctx.beginPath();ctx.arc(0,0,8*whSc,0,Math.PI*2);ctx.stroke();
+  ctx.lineWidth=1*whSc;
+  for(let i=0;i<24;i++){ctx.save();ctx.rotate(i*Math.PI/12);ctx.beginPath();ctx.moveTo(9*whSc,0);ctx.lineTo(46*whSc,0);ctx.stroke();ctx.restore()}
+  ctx.restore();
+  // Volunteer circular photo (.ph) — exact circle clip + object-fit: cover
+  const phD=W*0.524,phR=phD/2,phCx=W/2,phTop=H*0.08,phCy=phTop+phR;
+  const f=a.f||{};
+  ctx.save();
+  ctx.beginPath();ctx.arc(phCx,phCy,phR,0,Math.PI*2);ctx.closePath();ctx.clip();
+  const ang=(165-90)*Math.PI/180,gx=Math.cos(ang)*phR,gy=Math.sin(ang)*phR;
+  const gr=ctx.createLinearGradient(phCx-gx,phCy-gy,phCx+gx,phCy+gy);
+  gr.addColorStop(0,"#c8dccf");gr.addColorStop(0.52,"#c8dccf");gr.addColorStop(0.52,"#bcdcff");gr.addColorStop(1,"#bcdcff");
+  ctx.fillStyle=gr;ctx.fillRect(phCx-phR,phCy-phR,phD,phD);
+  if(f.foto){
+    const pim=await _loadCredImg(f.foto);
+    if(pim&&pim.naturalWidth&&pim.naturalHeight){
+      const sc=Math.max(phD/pim.naturalWidth,phD/pim.naturalHeight);
+      const dw=pim.naturalWidth*sc,dh=pim.naturalHeight*sc;
+      ctx.drawImage(pim,phCx-dw/2,phCy-dh/2,dw,dh);
+    }
+  }
+  ctx.restore();
+  // Name (.nm)
+  ctx.fillStyle="#111111";ctx.textAlign="center";ctx.textBaseline="top";
+  let nmSz=W*0.052;
+  const nom=String(f.nom||""),ape=String(f.ape||"");
+  while(nmSz>28){
+    ctx.font="700 "+nmSz+"px \"Open Sans\",system-ui,sans-serif";
+    const w1=ctx.measureText(nom).width;
+    ctx.font="italic 700 "+nmSz+"px \"Open Sans\",system-ui,sans-serif";
+    const w2=ctx.measureText(ape).width;
+    if(Math.max(w1,w2)<=W-48)break;
+    nmSz-=2;
+  }
+  const nmTop=H*0.452,nmLH=nmSz*1.14;
+  ctx.font="700 "+nmSz+"px \"Open Sans\",system-ui,sans-serif";ctx.fillText(nom,W/2,nmTop);
+  ctx.font="italic 700 "+nmSz+"px \"Open Sans\",system-ui,sans-serif";ctx.fillText(ape,W/2,nmTop+nmLH);
+  // Details (.tx)
+  const txL=W*0.013,txW=W-txL*2,txTop=H*0.53,bulX=txL+W*0.026,bulTxX=txL+W*0.055,bulW=W-txL-bulTxX;
+  const rot=a.rot||(f.pu=="as"?"Graduado/a":"Estudiante");
+  const est=f.carrera||f.titulo||f.colegio||"";
+  const ls=(a.cargos||"").split("\n").map(x=>x.trim()).filter(Boolean);
+  const cargos=ls.length?ls:(PUESTOS[f.pu]?[PUESTOS[f.pu].n]:[]);
+  const maxBot=H-W*0.015-W*0.19-18;
+  let txSz=W*0.044,layout=null;
+  while(txSz>=24){
+    ctx._fSz=txSz;
+    const lh=txSz*1.28;
+    const entries=[];
+    entries.push({x:txL,bul:false,lines:_wrapRichLines(ctx,[{t:"Edad: ",b:false},{t:age(f.fn)+" años",b:true}],txW)});
+    entries.push({x:txL,bul:false,lines:_wrapRichLines(ctx,[{t:rot+": ",b:false},{t:est,b:true}],txW)});
+    entries.push({x:txL,bul:false,lines:_wrapRichLines(ctx,[{t:"Cargos:",b:false}],txW)});
+    cargos.forEach(item=>entries.push({x:bulTxX,bul:true,lines:_wrapRichLines(ctx,[{t:item,b:false}],bulW)}));
+    const totalLines=entries.reduce((s,e)=>s+e.lines.length,0);
+    layout={entries,lh};
+    if(txTop+totalLines*lh<=maxBot)break;
+    txSz-=2;
+  }
+  ctx.textAlign="left";ctx.textBaseline="top";ctx.fillStyle="#111111";
+  let curY=txTop;
+  layout.entries.forEach(e=>{
+    e.lines.forEach((ln,li)=>{
+      if(e.bul&&li===0){
+        ctx.font="400 "+txSz+"px \"Open Sans\",system-ui,sans-serif";
+        ctx.fillText("•",bulX,curY);
+      }
+      let curX=e.x;
+      ln.forEach(seg=>{
+        ctx.font=(seg.b?"700 ":"400 ")+txSz+"px \"Open Sans\",system-ui,sans-serif";
+        ctx.fillText(seg.t,curX,curY);
+        curX+=ctx.measureText(seg.t).width;
+      });
+      curY+=layout.lh;
+    });
+  });
+  // Logo (.lg)
+  const lgIm=await _loadCredImg(HC);
+  if(lgIm&&lgIm.naturalWidth&&lgIm.naturalHeight){
+    const lgH=W*0.17,lgW=lgH*(lgIm.naturalWidth/lgIm.naturalHeight);
+    ctx.drawImage(lgIm,W*0.02,H-W*0.015-lgH,lgW,lgH);
+  }
+  // QR box (.qr)
+  const qrS=W*0.19,qrPad=W*0.007,qrX=W-W*0.017-qrS,qrY=H-W*0.015-qrS;
+  ctx.fillStyle="#ffffff";ctx.fillRect(qrX,qrY,qrS,qrS);
+  const qrEl=$("qr_"+c);
+  let qrDrawn=false;
+  if(qrEl){
+    const qImg=qrEl.querySelector("img"),qCv=qrEl.querySelector("canvas");
+    if(qImg&&qImg.complete&&qImg.naturalWidth){ctx.drawImage(qImg,qrX+qrPad,qrY+qrPad,qrS-qrPad*2,qrS-qrPad*2);qrDrawn=true}
+    else if(qCv&&qCv.width){ctx.drawImage(qCv,qrX+qrPad,qrY+qrPad,qrS-qrPad*2,qrS-qrPad*2);qrDrawn=true}
+  }
+  if(!qrDrawn&&a.qrImg){
+    const qi=await _loadCredImg(a.qrImg);
+    if(qi&&qi.naturalWidth){ctx.drawImage(qi,qrX+qrPad,qrY+qrPad,qrS-qrPad*2,qrS-qrPad*2);qrDrawn=true}
+  }
+  if(!qrDrawn&&window.QRCode){
+    const tmp=document.createElement("div");tmp.style.cssText="position:fixed;left:-9999px;top:0";document.body.appendChild(tmp);
+    try{
+      new QRCode(tmp,{text:a.qrUrl||("SAPEV|"+a.code),width:240,height:240});
+      const tc=tmp.querySelector("canvas");
+      if(tc)ctx.drawImage(tc,qrX+qrPad,qrY+qrPad,qrS-qrPad*2,qrS-qrPad*2);
+    }finally{tmp.remove()}
+  }
+  return cv;
+}
+function _canvasToA6PdfBlob(cv){
+  // Exact A6 size: 105 x 148 mm = 297.64 x 419.53 pt
+  const pw=297.64,ph=419.53;
+  const jpgB64=cv.toDataURL("image/jpeg",0.95).split(",")[1];
+  const bin=atob(jpgB64),jpg=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)jpg[i]=bin.charCodeAt(i);
+  const enc=new TextEncoder();
+  const chunks=[],offsets=[0];let pos=0;
+  const pushBytes=u=>{chunks.push(u);pos+=u.length};
+  const pushStr=s=>pushBytes(enc.encode(s));
+  const content=`q ${pw.toFixed(2)} 0 0 ${ph.toFixed(2)} 0 0 cm /Im0 Do Q\n`;
+  pushBytes(new Uint8Array([0x25,0x50,0x44,0x46,0x2D,0x31,0x2E,0x34,0x0A,0x25,0xE2,0xE3,0xCF,0xD3,0x0A]));
+  offsets.push(pos);pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  offsets.push(pos);pushStr("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+  offsets.push(pos);pushStr(`3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw.toFixed(2)} ${ph.toFixed(2)}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`);
+  offsets.push(pos);pushStr(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${cv.width} /Height ${cv.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);
+  pushBytes(jpg);pushStr("\nendstream\nendobj\n");
+  offsets.push(pos);pushStr(`5 0 obj\n<< /Length ${content.length} >>\nstream\n${content}endstream\nendobj\n`);
+  const xrefPos=pos;
+  let xref=`xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+  for(let i=1;i<offsets.length;i++)xref+=String(offsets[i]).padStart(10,"0")+" 00000 n \n";
+  xref+=`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+  pushStr(xref);
+  return new Blob(chunks,{type:"application/pdf"});
+}
+function _triggerDownload(blob,filename){
+  const url=URL.createObjectURL(blob),l=document.createElement("a");
+  l.href=url;l.download=filename;document.body.appendChild(l);l.click();l.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+async function dlCred(c){
+  try{
+    const cv=await renderCredCanvas(c);
+    await new Promise((res,rej)=>cv.toBlob(b=>{if(!b)return rej(new Error("No se pudo generar la imagen."));_triggerDownload(b,"credencial-"+c+".png");res()},"image/png"));
+  }catch(e){V.err="No se pudo descargar la credencial en PNG.";render(true)}
+}
+async function dlCredPdf(c){
+  try{
+    const cv=await renderCredCanvas(c);
+    const pdfBlob=_canvasToA6PdfBlob(cv);
+    _triggerDownload(pdfBlob,"credencial-"+c+"-A6.pdf");
+  }catch(e){V.err="No se pudo descargar la credencial en PDF (A6).";render(true)}
+}
 function credCard0(a){const f=a.f,n=a.cat||1,ls=(a.cargos||"").split("\n").map(x=>x.trim()).filter(Boolean);return `<div class="crw"><div class="cr" id="cr_${a.code}">${BG}<div class="hd" style="background:${CAT[n]}"><span>C${n}${n!=1&&a.cup?" - C.U.P. N° "+esc(a.cup):""}</span>${WHEEL}</div><div class="ph">${f.foto?`<img src="${f.foto}">`:""}</div><div class="nm"><b>${esc(f.nom)}</b><i>${esc(f.ape)}</i></div><div class="tx">Edad: <b>${age(f.fn)} años</b><br>${esc(a.rot||(f.pu=="as"?"Graduado/a":"Estudiante"))}: <b>${esc(f.carrera||f.titulo||f.colegio||"")}</b><br>Cargos:<ul>${(ls.length?ls:[PUESTOS[f.pu].n]).map(l=>`<li>${esc(l)}</li>`).join("")}</ul></div><img class="lg" src="${HC}" alt=""><div class="qr" id="qr_${a.code}">${a.qrImg?`<img src="${a.qrImg}">`:""}</div></div></div>`}
 function seg(){const a=A();const lookup=`<div class="card"><label>Código de postulación</label><div style="display:flex;gap:8px"><input id="cd" placeholder="SAPEV-123456" value="${esc(V.code||"")}"><button class="btn" onclick="V.code=$('cd').value.trim().toUpperCase();V.ed=false;render()">Ver</button></div></div>`;
 if(!a)return `<h2>Seguir mi postulación / Mi perfil</h2>${lookup}<p class="hint">${V.code?"No encontramos ese código en este dispositivo.":""}</p>`;
@@ -119,8 +291,8 @@ ${canal(a,"san","Sanciones")}${canal(a,"cert","Certificaciones")}<div class="g">
 <div class="card"><h3 style="margin-top:0">Lo que nos enviaste</h3>${a.res=="ap"?`<button class="btn v" onclick="V.ed=true;V.err='';render()">Editar mis datos</button>`:'<p class="hint">🔒 Podés verlo cuando quieras. Vas a poder editarlo una vez que tu postulación sea aprobada.</p>'}<div class="g">${summary(f)}</div></div>`}
 function editView(a){return `<h2>Editar mis datos</h2><p class="hint">Para cambiar nombres, documento o fecha de nacimiento escribí a RR. HH. desde los mensajes.</p><div class="card"><div class="g">${inp("mail","Correo electrónico","email")}${inp("wa","WhatsApp")}${inp("ig","Instagram")}${inp("fb","Facebook")}${inp("li","LinkedIn")}${inp("ot","Otras redes")}</div>${geoBlock("r","Residencia actual")}<h3>Preferencias</h3>${chks("prefs",PREFS)}<h3>Motivación y aportes</h3>${motiv()}<h3>Fotografía</h3><input type="file" accept="image/*" onchange="photo(this)">${a.f.foto?`<img src="${a.f.foto}" style="width:64px;height:64px;border-radius:50%;margin-top:6px">`:""}<h3>Documentos</h3>${docs(a,true)}${V.err?`<div class="err">${V.err}</div>`:""}<div class="row"><button class="btn l" onclick="V.ed=false;render()">Cancelar</button><button class="btn v" onclick="saveEd()">Guardar cambios</button></div></div>`}
 function saveEd(){const a=A();log(a,"Datos actualizados por el voluntario");V.ed=false;save();render()}
-function summary(f){const L=(k,v)=>`<div><label>${k}</label>${esc(v)}</div>`,pl=(p)=>[gv(f,p+"3"),gv(f,p+"2"),gv(f,p+"1"),G[f[p+"c"]]?G[f[p+"c"]].n:f[p+"c"]].filter(Boolean).join(", ");
-return L("Nombre",f.nom+" "+f.ape)+L("Pronombre",f.pron)+L("Nacimiento",fmt(f.fn)+" · "+age(f.fn)+" años")+L("Lugar de nacimiento",pl("n"))+L(dniLbl(),f.doc)+L("Residencia",pl("r"))+L("Domicilio",f.dom)+L("Salud (informativo, no excluyente)",f.salud||"—")+L("Correo",f.mail)+L("WhatsApp",f.wa)+L("Estudios / título",f.carrera||f.titulo||f.colegio)+L("Institución",f.inst)+L("Preferencias",(f.prefs||[]).join(", "))+L("Redes",[f.ig,f.fb,f.li,f.ot].filter(Boolean).join(" · "))+L("Horas semanales",f.hs)+L("Motivación",f.why)+L("Objetivo",f.obj)+L("Aportes",f.apo)+L("Experiencia",f.exp)+L("Méritos",f.cur)+L("Habilidades",(f.hab||[]).join(", "))+L("Idiomas",f.idi)+L("Modalidad y franja",[f.mod,(f.fr||[]).join("/")].filter(Boolean).join(" · "))}
+function summary(f){const arr=v=>Array.isArray(v)?v:(typeof v=="string"&&v.trim()?v.split(/,(?![^()]*\))/).map(s=>s.trim()).filter(Boolean):[]),L=(k,v)=>`<div><label>${k}</label>${esc(v)}</div>`,pl=(p)=>[gv(f,p+"3"),gv(f,p+"2"),gv(f,p+"1"),G[f[p+"c"]]?G[f[p+"c"]].n:f[p+"c"]].filter(Boolean).join(", ");
+return L("Nombre",f.nom+" "+f.ape)+L("Pronombre",f.pron)+L("Nacimiento",fmt(f.fn)+" · "+age(f.fn)+" años")+L("Lugar de nacimiento",pl("n"))+L(dniLbl(),f.doc)+L("Residencia",pl("r"))+L("Domicilio",f.dom)+L("Salud (informativo, no excluyente)",f.salud||"—")+L("Correo",f.mail)+L("WhatsApp",f.wa)+L("Estudios / título",f.carrera||f.titulo||f.colegio)+L("Institución",f.inst)+L("Preferencias",arr(f.prefs).join(", "))+L("Redes",[f.ig,f.fb,f.li,f.ot].filter(Boolean).join(" · "))+L("Horas semanales",f.hs)+L("Motivación",f.why)+L("Objetivo",f.obj)+L("Aportes",f.apo)+L("Experiencia",f.exp)+L("Méritos",f.cur)+L("Habilidades",arr(f.hab).join(", "))+L("Idiomas",f.idi)+L("Modalidad y franja",[f.mod,arr(f.fr).join("/")].filter(Boolean).join(" · "))}
 function sendMsg(w){const a=V.tab=="rh"?SEL():A(),i=$("mm"),t=i.value.trim();if(!t)return;a.msgs.push({w,t});save();render()}
 function rh(){if(!V.rh)return `<h2>Dirección de Recursos Humanos</h2><div class="card"><label>Clave de acceso</label><input id="k" type="password"><div class="row"><button class="btn" onclick="entrar()">Ingresar</button></div>${V.err?`<div class="err">${V.err}</div>`:""}<p class="hint">Acceso con clave única. La da el administrador C1 a cada miembro de RR. HH.</p></div>`;
 const adm=V.who&&V.who.adm,top=`<div class="card"><b>${esc(V.who.cup)}</b> ${adm?"· Administrador C1":"· RR. HH."} <button class="btn l" style="float:right" onclick="V.rh=false;V.who=null;V.sel=null;render()">Salir</button></div>`;
@@ -208,7 +380,7 @@ render();
 })();
 </script>
 <script>render(true);</script>
-<script type="module" src="./sapev-firebase.js?v=3" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=5" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -243,6 +415,7 @@ render();
   let staffDraftLabel = "";
   let staffDraftKey = "";
   let staffDraftCode = "";
+  let delConfirmKey = "";
 
   const isTyping = () => {
     const el = document.activeElement;
@@ -567,6 +740,7 @@ render();
   window.cloudSignOut = async () => {
     if (!cloud) return;
     cloudMsg = "";
+    delConfirmKey = "";
     V.err = "";
     V.sel = null;
     V.code = null;
@@ -1075,6 +1249,65 @@ render();
     }
   };
 
+  window.askDelC = (k, id) => {
+    delConfirmKey = k + "|" + id;
+    render(true);
+  };
+
+  window.cancelDelC = () => {
+    delConfirmKey = "";
+    render(true);
+  };
+
+  window.confirmDelC = async (k, id) => {
+    const a = SEL();
+    if (!a || !id || !cloud || !cloudRole.isAdmin) return;
+    const item = (a[k] || []).find(x => x && x.id === id);
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      if (k === "san") {
+        await cloud.deleteSanction(a.code, id);
+        await cloud.addAuditLog(V.who.cup, a.code, "Sanción eliminada");
+        cloudMsg = "Sanción eliminada.";
+      } else {
+        await cloud.deleteCertification(a.code, id, item && item.fileId ? item.fileId : "");
+        await cloud.addAuditLog(V.who.cup, a.code, "Certificación eliminada" + (item && item.name ? " (" + item.name + ")" : ""));
+        cloudMsg = "Certificación eliminada.";
+      }
+      delConfirmKey = "";
+    } catch (e) {
+      V.err = e instanceof Error ? e.message : "No se pudo eliminar.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  canalRH = function (a, k, t, f) {
+    const L = a[k] || [];
+    const canDel = cloudRole.isAdmin;
+    const items = L.map((x, i) => {
+      const key = k + "|" + (x.id || "");
+      const confirming = Boolean(x.id && delConfirmKey === key);
+      const fileBtn = x.name
+        ? `<button class="btn l" style="padding:5px 10px;font-size:13px" onclick="bajaC('${esc(a.code)}','${k}',${i})">Descargar ${esc(x.name)}</button>`
+        : "";
+      const delBtns = canDel && x.id
+        ? (confirming
+          ? `<button class="btn r" style="padding:5px 10px;font-size:13px" data-k="${k}" data-id="${esc(x.id)}" onclick="confirmDelC(this.dataset.k,this.dataset.id)" ${cloudBusy ? "disabled" : ""}>Sí, eliminar</button><button class="btn l" style="padding:5px 10px;font-size:13px" onclick="cancelDelC()">Cancelar</button>`
+          : `<button class="btn r" style="padding:5px 10px;font-size:13px" data-k="${k}" data-id="${esc(x.id)}" onclick="askDelC(this.dataset.k,this.dataset.id)">Eliminar</button>`)
+        : "";
+      const actions = (fileBtn || delBtns)
+        ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">${fileBtn}${delBtns}</div>`
+        : "";
+      return `<div class="msg t">${esc(x.t)}<br><span class="hint">${fmt(x.at)} · ${esc(x.u)}${x.name ? " · " + esc(x.name) : ""}</span>${actions}</div>`;
+    }).join("");
+    return `<div class="card"><h3 style="margin-top:0">${t}</h3>${items || '<p class="hint">Sin registros.</p>'}<textarea id="tx_${k}" placeholder="Texto que verá el voluntario"></textarea>${f ? `<input type="file" id="fl_${k}" accept="image/*,application/pdf">` : ""}<div class="row"><button class="btn v" onclick="envC('${k}',${f ? 1 : 0})" ${cloudBusy ? "disabled" : ""}>Enviar al voluntario</button></div></div>`;
+  };
+
   staffPanel = staffPanelCloud;
 
   seg = function () {
@@ -1134,7 +1367,7 @@ render();
     if (!a) {
       return `${top}${notices}${adm ? legacyImportCard() : ""}${adm ? staffPanelCloud() : ""}
         <h2>Postulaciones (${DB.apps.length})</h2>
-        <div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${DB.apps.map(x => `<tr><td>${esc(x.code)}</td><td>${esc((x.f.nom || "") + " " + (x.f.ape || ""))}</td><td>${PUESTOS[x.f.pu]?.n || ""}</td><td>${x.et.map(s => ETL[s][1]).join(" ")}</td><td><span class="pill">${x.res === "ap" ? "Aprobada" : x.res === "re" ? "Rechazada" : "En proceso"}</span></td><td><button class="btn" onclick="V.sel='${esc(x.code)}';V.vk=null;V.dok=false;V.err='';cloudMsg='';render()">Abrir</button></td></tr>`).join("") || '<tr><td colspan="6">Todavía no hay postulaciones registradas.</td></tr>'}</table></div>
+        <div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${DB.apps.map(x => `<tr><td>${esc(x.code)}</td><td>${esc((x.f.nom || "") + " " + (x.f.ape || ""))}</td><td>${PUESTOS[x.f.pu]?.n || ""}</td><td>${x.et.map(s => ETL[s][1]).join(" ")}</td><td><span class="pill">${x.res === "ap" ? "Aprobada" : x.res === "re" ? "Rechazada" : "En proceso"}</span></td><td><button class="btn" onclick="V.sel='${esc(x.code)}';V.vk=null;V.dok=false;V.err='';cloudMsg='';cancelDelC()">Abrir</button></td></tr>`).join("") || '<tr><td colspan="6">Todavía no hay postulaciones registradas.</td></tr>'}</table></div>
         ${auditPanel()}
         <div class="card"><h3>Chat interno de RR. HH.</h3><div style="max-height:260px;overflow:auto">${(DB.rhchat || []).map(m => `<div class="msg t"><b>${esc(m.u)}</b>: ${esc(m.t)}<br><span class="hint">${fmt(m.at)}</span></div>`).join("") || '<p class="hint">Sin mensajes todavía.</p>'}</div><div style="display:flex;gap:8px;margin-top:8px"><input id="chat" placeholder="Escribir al equipo" onkeydown="if(event.key=='Enter')chatRH()"><button class="btn" onclick="chatRH()">Enviar</button></div></div>`;
     }
@@ -1143,7 +1376,7 @@ render();
       ? `<div class="card"><h3 style="margin-top:0">Cuenta de acceso del postulante</h3><p class="hint">Esta postulación fue importada y aún no tiene una contraseña vinculada para que el postulante ingrese desde cualquier dispositivo.</p><div class="g"><div><label>Correo electrónico</label><input id="lv_mail" type="email" value="${esc(a.ownerEmail || f.mail || "")}"></div><div><label>Contraseña inicial (8+ caracteres)</label><input id="lv_pw" placeholder="Mínimo 8 caracteres" autocomplete="off"></div></div><div class="row"><button class="btn v" onclick="linkVolunteerAccount('${esc(a.code)}')" ${cloudBusy ? "disabled" : ""}>Crear cuenta y vincular</button></div></div>`
       : "";
     return `${top}${notices}
-      <button class="btn l" onclick="V.sel=null;cloudMsg='';render()">← Volver</button>
+      <button class="btn l" onclick="V.sel=null;cloudMsg='';cancelDelC()">← Volver</button>
       <h2 style="margin-top:12px">${esc((f.nom || "") + " " + (f.ape || ""))} <span class="pill">${esc(a.code)}</span></h2>
       ${linkCard}
       <div class="card"><h3 style="margin-top:0">Seguimiento por etapas</h3><div class="g">${ET.map((x, i) => `<div><label>¿Pasó la ${x}?</label><select onchange="setEt(${i},this.value)" ${a.res && !adm ? "disabled" : ""}>${["SI", "NO", "P"].map(v => `<option value="${v}"${a.et[i] === v ? " selected" : ""}>${ETL[v][0].toUpperCase()}</option>`).join("")}</select></div>`).join("")}</div></div>
