@@ -208,3 +208,37 @@ render();
 })();
 </script>
 <script>render(true);</script>
+<script type="module">
+  import { SapevAPI, fileToBase64 } from "./sapev-client.js";
+  window.SapevAPI = SapevAPI;
+  window.fileToBase64 = fileToBase64;
+  window.dispatchEvent(new Event("sapev:ready"));
+</script>
+<script>
+  window.syncRrhhPanel = async function syncRrhhPanel(pin) {
+    const api = window.SapevAPI;
+    const listFn =
+      api?.listApplicants ||
+      api?.listApplications ||
+      api?.listPostulaciones ||
+      api?.getPostulaciones;
+    if (!listFn || !pin) return;
+    try {
+      const res = await listFn.call(api, pin);
+      const apps = Array.isArray(res) ? res : (res?.items || res?.apps || res?.applicants || res?.data);
+      if (!Array.isArray(apps)) return;
+      DB.apps = apps;
+      if (Array.isArray(res?.rhchat)) DB.rhchat = res.rhchat;
+      if (Array.isArray(res?.logs)) DB.logs = res.logs;
+      save();
+      render(true);
+    } catch (err) {
+      console.warn("Fallo sync remoto RR. HH.:", err);
+    }
+  };
+  window.addEventListener("sapev:ready", () => {
+    const pin = window.RH_PIN || localStorage.getItem("sapev_rh_pin") || "";
+    if (pin) window.syncRrhhPanel(pin);
+  });
+</script>
+</body></html>
