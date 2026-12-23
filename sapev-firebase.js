@@ -37,10 +37,20 @@ const OperationType = {
   WRITE: "write",
 };
 
-const cfg = await fetch("/firebase-applet-config.json").then((r) => {
-  if (!r.ok) throw new Error("No se pudo cargar la configuración de Firebase.");
-  return r.json();
-});
+let cfg;
+try {
+  const cfgUrl = new URL("./firebase-applet-config.json", import.meta.url);
+  const res = await fetch(cfgUrl, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`No se pudo cargar firebase-applet-config.json (${res.status}). Verificá que el archivo esté publicado junto a index.html.`);
+  }
+  cfg = await res.json();
+} catch (err) {
+  const msg = err instanceof Error ? err.message : "No se pudo conectar con Firebase.";
+  window.SapevCloudError = msg;
+  window.dispatchEvent(new CustomEvent("sapev:cloud-error", { detail: msg }));
+  throw err;
+}
 
 const app = getApps().length ? getApp() : initializeApp(cfg);
 const db = getFirestore(app, cfg.firestoreDatabaseId);

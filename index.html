@@ -223,6 +223,7 @@ render();
 
   let cloud = null;
   let cloudReady = false;
+  let cloudError = "";
   let cloudUser = null;
   let cloudRole = { isAdmin: false, isStaff: false, staffCup: "", email: "", uid: "" };
   let cloudMsg = "";
@@ -376,6 +377,8 @@ render();
     return `<div class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(cloudUser.email || "")}</b>${roleTag}</span><button class="btn l" style="padding:6px 12px" onclick="cloudSignOut()">Cerrar sesión</button></div>`;
   };
 
+  const cloudErrorCard = () => `<div class="card"><div class="err">${esc(cloudError)}</div><div class="row"><button class="btn l" onclick="location.reload()">Reintentar</button></div></div>`;
+
   const googleCard = (title, desc, btnLabel) => `
     <div class="card">
       <h3 style="margin-top:0">${title}</h3>
@@ -447,9 +450,12 @@ render();
       render(true);
     } catch (e) {
       cloudBusy = false;
-      V.err = e && e.code === "auth/popup-closed-by-user"
+      const code = e && e.code ? e.code : "";
+      V.err = code === "auth/popup-closed-by-user"
         ? "Se cerró la ventana de inicio de sesión."
-        : "No se pudo iniciar sesión con Google. Verificá que las ventanas emergentes estén permitidas.";
+        : code === "auth/unauthorized-domain"
+          ? `El dominio "${location.hostname}" no está autorizado en Firebase Authentication. Agregalo en Firebase Console → Authentication → Settings → Authorized domains, o usá la URL principal de la app.`
+          : "No se pudo iniciar sesión con Google. Verificá que las ventanas emergentes estén permitidas.";
       render(true);
     }
   };
@@ -929,7 +935,7 @@ render();
   staffPanel = staffPanelCloud;
 
   seg = function () {
-    if (!cloudReady) return `<div class="card"><p class="hint">Conectando con la nube...</p></div>`;
+    if (!cloudReady) return `<h2>Seguir mi postulación / Mi perfil</h2>` + (cloudError ? cloudErrorCard() : `<div class="card"><p class="hint">Conectando con la nube...</p></div>`);
     if (!cloudUser) {
       return `<h2>Seguir mi postulación / Mi perfil</h2>` + googleCard(
         "Ingresá a tu cuenta",
@@ -973,7 +979,7 @@ render();
 
   const rhBase = rh;
   rh = function () {
-    if (!cloudReady) return `<h2>Dirección de Recursos Humanos</h2><div class="card"><p class="hint">Conectando con la nube...</p></div>`;
+    if (!cloudReady) return `<h2>Dirección de Recursos Humanos</h2>` + (cloudError ? cloudErrorCard() : `<div class="card"><p class="hint">Conectando con la nube...</p></div>`);
     if (!cloudUser) {
       return `<h2>Dirección de Recursos Humanos</h2>` + googleCard(
         "Acceso de RR. HH. y Administrador C1",
@@ -1040,10 +1046,27 @@ render();
     checkNotify();
   };
 
+  let connectTimer = setTimeout(() => {
+    if (!cloudReady && !cloudError) {
+      cloudError = "No se pudo conectar con la nube. Verificá que los archivos sapev-firebase.js y firebase-applet-config.json estén publicados junto a index.html y que tengas conexión a internet.";
+      render(true);
+    }
+  }, 8000);
+
+  const onCloudError = (ev) => {
+    clearTimeout(connectTimer);
+    if (!cloudReady) {
+      cloudError = (ev && ev.detail) || window.SapevCloudError || "No se pudo conectar con la nube.";
+      render(true);
+    }
+  };
+
   const attachCloud = () => {
     cloud = window.SapevCloud;
     if (!cloud) return;
+    cloudError = "";
     cloud.onAuthChange((st) => {
+      clearTimeout(connectTimer);
       cloudReady = st.authReady;
       cloudUser = st.user;
       cloudRole = st.role || { isAdmin: false, isStaff: false, staffCup: "", email: "", uid: "" };
@@ -1053,7 +1076,11 @@ render();
   };
 
   if (window.SapevCloud) attachCloud();
-  else window.addEventListener("sapev:cloud-ready", attachCloud, { once: true });
+  else {
+    window.addEventListener("sapev:cloud-ready", attachCloud, { once: true });
+    if (window.SapevCloudError) onCloudError({ detail: window.SapevCloudError });
+    else window.addEventListener("sapev:cloud-error", onCloudError, { once: true });
+  }
 
   render(true);
 })();
