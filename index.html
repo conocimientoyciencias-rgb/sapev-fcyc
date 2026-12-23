@@ -208,4 +208,10 @@ render();
 })();
 </script>
 <script>render(true);</script>
+<script type="module">
+  import { SapevAPI, fileToBase64 } from "./sapev-client.js";
+  window.SapevAPI = SapevAPI;
+  window.fileToBase64 = fileToBase64;
+  window.dispatchEvent(new Event("sapev:ready"));
+</script>
 </body></html>
