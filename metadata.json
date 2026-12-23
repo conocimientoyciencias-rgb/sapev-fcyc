@@ -1,5 +1,8 @@
 {
   "name": "S.A.Pe.V. · Fundación Conocimiento y Ciencias",
   "description": "Sistema de Autogestión del Personal Voluntario (S.A.Pe.V.) — Fundación Conocimiento y Ciencias.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

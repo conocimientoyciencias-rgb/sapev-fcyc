@@ -1,0 +1,463 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Primitive helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 160 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        userEmail() == 'conocimientoyciencias@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStaff() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/staff_emails/$(userEmail())) &&
+        get(/databases/$(database)/documents/staff_emails/$(userEmail())).data.active == true
+      );
+    }
+
+    function isAppOwnerData(data) {
+      return isVerified() && (
+        (data.ownerUid is string && data.ownerUid == request.auth.uid) ||
+        (data.ownerEmail is string && data.ownerEmail != '' && data.ownerEmail == userEmail())
+      );
+    }
+
+    function parentApp(appId) {
+      return get(/databases/$(database)/documents/applications/$(appId)).data;
+    }
+
+    function canAccessApp(appId) {
+      return isStaff() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/applications/$(appId)) &&
+        isAppOwnerData(parentApp(appId))
+      );
+    }
+
+    function isStrLen(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'label', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'label', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isStrLen(data.email, 160) &&
+        isStrLen(data.label, 160) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll(['email', 'cup', 'code', 'active', 'addedByUid', 'addedByCup', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'cup', 'code', 'active', 'addedByUid', 'addedByCup', 'createdAt', 'updatedAt']) &&
+        isStrLen(data.email, 160) &&
+        isStrLen(data.cup, 200) &&
+        isStrLen(data.code, 40) &&
+        data.active is bool &&
+        isStrLen(data.addedByUid, 128) &&
+        isStrLen(data.addedByCup, 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEtList(et) {
+      return et is list && et.size() == 3 &&
+        et[0] in ['SI', 'NO', 'P'] &&
+        et[1] in ['SI', 'NO', 'P'] &&
+        et[2] in ['SI', 'NO', 'P'];
+    }
+
+    function isValidAppForm(f) {
+      return f is map &&
+        f.keys().size() <= 60 &&
+        isStrLen(f.nom, 120) &&
+        isStrLen(f.ape, 120) &&
+        isStrLen(f.mail, 160) &&
+        isStrLen(f.doc, 60) &&
+        isStrLen(f.fn, 20) &&
+        isStrLen(f.pu, 10) &&
+        (!('foto' in f) || isStrLen(f.foto, 200000)) &&
+        (!('files' in f) || (f.files is map && f.files.keys().size() <= 10)) &&
+        (!('prefs' in f) || (f.prefs is list && f.prefs.size() <= 30 && (f.prefs.size() == 0 || f.prefs[0] is string))) &&
+        (!('habs' in f) || (f.habs is list && f.habs.size() <= 30 && (f.habs.size() == 0 || f.habs[0] is string)));
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'createdAt', 'updatedAt']) &&
+        isStrLen(data.code, 40) && data.code.matches('^SAPEV-[0-9]{4,10}$') &&
+        isStrLen(data.ownerUid, 128) &&
+        isStrLen(data.ownerEmail, 160) &&
+        isValidAppForm(data.f) &&
+        data.at is number &&
+        data.res in ['', 'ap', 're'] &&
+        isValidEtList(data.et) &&
+        isStrLen(data.cat, 10) &&
+        isStrLen(data.cup, 60) &&
+        isStrLen(data.cargos, 2000) &&
+        isStrLen(data.rot, 40) &&
+        isStrLen(data.qrUrl, 500) &&
+        isStrLen(data.qrImg, 160000) &&
+        data.cred is bool &&
+        data.credAt is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['w', 't', 'senderUid', 'senderLabel', 'at', 'createdAt']) &&
+        data.keys().hasOnly(['w', 't', 'senderUid', 'senderLabel', 'at', 'createdAt']) &&
+        data.w in ['u', 't'] &&
+        isStrLen(data.t, 2000) && data.t.size() >= 1 &&
+        isStrLen(data.senderUid, 128) &&
+        isStrLen(data.senderLabel, 160) &&
+        data.at is number &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidHistory(data) {
+      return data.keys().hasAll(['t', 'at', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['t', 'at', 'actorUid', 'createdAt']) &&
+        isStrLen(data.t, 500) && data.t.size() >= 1 &&
+        data.at is number &&
+        isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSanction(data) {
+      return data.keys().hasAll(['t', 'at', 'u', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['t', 'at', 'u', 'actorUid', 'createdAt']) &&
+        isStrLen(data.t, 2000) && data.t.size() >= 1 &&
+        data.at is number &&
+        isStrLen(data.u, 200) &&
+        isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCertification(data) {
+      return data.keys().hasAll(['t', 'at', 'u', 'name', 'type', 'fileId', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['t', 'at', 'u', 'name', 'type', 'fileId', 'actorUid', 'createdAt']) &&
+        isStrLen(data.t, 2000) && data.t.size() >= 1 &&
+        data.at is number &&
+        isStrLen(data.u, 200) &&
+        isStrLen(data.name, 240) &&
+        isStrLen(data.type, 120) &&
+        isStrLen(data.fileId, 128) &&
+        isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidInternalNote(data) {
+      return data.keys().hasAll(['t', 'at', 'u', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['t', 'at', 'u', 'actorUid', 'createdAt']) &&
+        isStrLen(data.t, 2000) && data.t.size() >= 1 &&
+        data.at is number &&
+        isStrLen(data.u, 200) &&
+        isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFileMeta(data) {
+      return data.keys().hasAll(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
+        isStrLen(data.name, 240) && data.name.size() >= 1 &&
+        isStrLen(data.type, 120) &&
+        data.size is number && data.size >= 0 && data.size <= 2621440 &&
+        data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 8 &&
+        isStrLen(data.uploadedByUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFileChunk(data) {
+      return data.keys().hasAll(['index', 'data', 'uploadedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['index', 'data', 'uploadedByUid', 'createdAt']) &&
+        data.index is number && data.index >= 0 && data.index < 8 &&
+        isStrLen(data.data, 650000) &&
+        isStrLen(data.uploadedByUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRhChat(data) {
+      return data.keys().hasAll(['u', 't', 'senderUid', 'at', 'createdAt']) &&
+        data.keys().hasOnly(['u', 't', 'senderUid', 'at', 'createdAt']) &&
+        isStrLen(data.u, 200) &&
+        isStrLen(data.t, 2000) && data.t.size() >= 1 &&
+        isStrLen(data.senderUid, 128) &&
+        data.at is number &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['at', 'u', 'code', 't', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['at', 'u', 'code', 't', 'actorUid', 'createdAt']) &&
+        data.at is number &&
+        isStrLen(data.u, 200) &&
+        isStrLen(data.code, 40) &&
+        isStrLen(data.t, 1000) &&
+        isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    // ---- Collections ----
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isVerified() && request.auth.uid == uid));
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdmin(incoming()) && incoming().uid == uid && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(uid) && isValidAdmin(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /staff_emails/{emailId} {
+      allow get: if isValidEmailDocId(emailId) && (isAdmin() || (isVerified() && userEmail() == emailId));
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidEmailDocId(emailId) &&
+        isValidStaff(incoming()) &&
+        incoming().email == emailId &&
+        incoming().addedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidEmailDocId(emailId) &&
+        isValidStaff(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'cup', 'code', 'updatedAt']);
+      allow delete: if isAdmin() && isValidEmailDocId(emailId);
+    }
+
+    match /applications/{appId} {
+      allow get: if isValidId(appId) && (isStaff() || isAppOwnerData(existing()));
+      allow list: if isStaff() || isAppOwnerData(existing());
+      allow create: if isVerified() &&
+        isValidId(appId) &&
+        isValidApplication(incoming()) &&
+        incoming().code == appId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Standard applicant creation (cannot self-approve or assign credential)
+          (
+            incoming().ownerUid == request.auth.uid &&
+            incoming().ownerEmail == userEmail() &&
+            incoming().res == '' &&
+            incoming().cred == false &&
+            incoming().cat == '' &&
+            incoming().cup == '' &&
+            incoming().et == ['P', 'P', 'P']
+          ) ||
+          // Admin legacy migration import
+          isAdmin()
+        );
+      allow update: if isVerified() &&
+        isValidId(appId) &&
+        isValidApplication(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: C1 Admin can update operational fields (including res, cred, et, f, ownerUid linking)
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'ownerUid', 'ownerEmail', 'updatedAt'])
+          ) ||
+          // Tier 2: HR Staff can update stages, credential fields, form corrections, but NOT res
+          (
+            isStaff() &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().ownerEmail == existing().ownerEmail &&
+            incoming().res == existing().res &&
+            (existing().res == '' || incoming().et == existing().et) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'updatedAt'])
+          ) ||
+          // Tier 3: Approved volunteer can edit non-identity form fields, and owner can link ownerUid if previously empty (legacy import)
+          (
+            isAppOwnerData(existing()) &&
+            incoming().ownerEmail == existing().ownerEmail &&
+            incoming().res == existing().res &&
+            incoming().et == existing().et &&
+            incoming().cat == existing().cat &&
+            incoming().cup == existing().cup &&
+            incoming().cargos == existing().cargos &&
+            incoming().rot == existing().rot &&
+            incoming().qrUrl == existing().qrUrl &&
+            incoming().qrImg == existing().qrImg &&
+            incoming().cred == existing().cred &&
+            incoming().credAt == existing().credAt && (
+              (existing().ownerUid == '' && incoming().ownerUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'updatedAt'])) ||
+              (
+                existing().res == 'ap' &&
+                incoming().ownerUid == existing().ownerUid &&
+                incoming().f.nom == existing().f.nom &&
+                incoming().f.ape == existing().f.ape &&
+                incoming().f.doc == existing().f.doc &&
+                incoming().f.fn == existing().f.fn &&
+                incoming().f.pu == existing().f.pu &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['f', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(appId);
+
+      match /messages/{msgId} {
+        allow get: if isValidId(appId) && isValidId(msgId) && canAccessApp(appId);
+        allow list: if canAccessApp(appId);
+        allow create: if isVerified() &&
+          isValidId(appId) &&
+          isValidId(msgId) &&
+          isValidMessage(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canAccessApp(appId) && (
+            (isStaff() && incoming().w == 't') ||
+            (isAppOwnerData(parentApp(appId)) && incoming().w == 'u')
+          );
+        allow update, delete: if isAdmin() && isValidId(appId) && isValidId(msgId);
+      }
+
+      match /history/{histId} {
+        allow get: if isValidId(appId) && isValidId(histId) && canAccessApp(appId);
+        allow list: if canAccessApp(appId);
+        allow create: if isVerified() &&
+          isValidId(appId) &&
+          isValidId(histId) &&
+          isValidHistory(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canAccessApp(appId);
+        allow update, delete: if isAdmin() && isValidId(appId) && isValidId(histId);
+      }
+
+      match /sanctions/{sanId} {
+        allow get: if isValidId(appId) && isValidId(sanId) && canAccessApp(appId);
+        allow list: if canAccessApp(appId);
+        allow create: if isStaff() &&
+          isValidId(appId) &&
+          isValidId(sanId) &&
+          isValidSanction(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/applications/$(appId));
+        allow update, delete: if isAdmin() && isValidId(appId) && isValidId(sanId);
+      }
+
+      match /certifications/{certId} {
+        allow get: if isValidId(appId) && isValidId(certId) && canAccessApp(appId);
+        allow list: if canAccessApp(appId);
+        allow create: if isStaff() &&
+          isValidId(appId) &&
+          isValidId(certId) &&
+          isValidCertification(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/applications/$(appId));
+        allow update, delete: if isAdmin() && isValidId(appId) && isValidId(certId);
+      }
+
+      match /internal_notes/{noteId} {
+        allow get: if isValidId(appId) && isValidId(noteId) && isStaff();
+        allow list: if isStaff();
+        allow create: if isStaff() &&
+          isValidId(appId) &&
+          isValidId(noteId) &&
+          isValidInternalNote(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/applications/$(appId));
+        allow update, delete: if isAdmin() && isValidId(appId) && isValidId(noteId);
+      }
+
+      match /files/{fileId} {
+        allow get: if isValidId(appId) && isValidId(fileId) && canAccessApp(appId);
+        allow list: if canAccessApp(appId);
+        allow create: if isVerified() &&
+          isValidId(appId) &&
+          isValidId(fileId) &&
+          isValidFileMeta(incoming()) &&
+          incoming().uploadedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canAccessApp(appId);
+        allow update: if isStaff() &&
+          isValidId(appId) &&
+          isValidId(fileId) &&
+          isValidFileMeta(incoming()) &&
+          incoming().uploadedByUid == request.auth.uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid']);
+        allow delete: if isStaff() && isValidId(appId) && isValidId(fileId);
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(appId) && isValidId(fileId) && isValidId(chunkId) && canAccessApp(appId);
+          allow list: if canAccessApp(appId);
+          allow create: if isVerified() &&
+            isValidId(appId) &&
+            isValidId(fileId) &&
+            isValidId(chunkId) &&
+            isValidFileChunk(incoming()) &&
+            incoming().uploadedByUid == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            canAccessApp(appId);
+          allow update, delete: if isStaff() && isValidId(appId) && isValidId(fileId) && isValidId(chunkId);
+        }
+      }
+    }
+
+    match /rh_chat/{msgId} {
+      allow get: if isValidId(msgId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff() &&
+        isValidId(msgId) &&
+        isValidRhChat(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(msgId);
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

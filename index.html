@@ -203,38 +203,859 @@ window.resetCuenta=()=>{const a=SEL();delete a.acc;log(a,"Contraseña restableci
 const seen={};
 const check=()=>{const a=A();if(!a)return;const n=a.msgs.length;if(seen[a.code]<n&&window.Notification&&Notification.permission=="granted"){try{new Notification("S.A.Pe.V.",{body:a.msgs[n-1].t||"Tenés una novedad."})}catch(e){}}seen[a.code]=n};
 render=k=>{render0(k);const b=$("nav").children[1];if(b)b.textContent=V.me?"Mi perfil":"Seguir mi postulación";check()};
-addEventListener("storage",e=>{if(e.key=="sapev"&&e.newValue){DB=JSON.parse(e.newValue);if(!document.activeElement.matches("input,textarea,select"))render(true);else check()}});
+addEventListener("storage",e=>{if(window.SapevCloud&&window.SapevCloud.getUser&&window.SapevCloud.getUser())return;if(e.key=="sapev"&&e.newValue){DB=JSON.parse(e.newValue);if(!document.activeElement||!document.activeElement.matches("input,textarea,select"))render(true);else check()}});
 render();
 })();
 </script>
 <script>render(true);</script>
-<script type="module">
-  import { SapevAPI, fileToBase64 } from "./sapev-client.js";
-  window.SapevAPI = SapevAPI;
-  window.fileToBase64 = fileToBase64;
-  window.dispatchEvent(new Event("sapev:ready"));
-</script>
+<script type="module" src="./sapev-firebase.js"></script>
 <script>
-  window.syncRrhhPanel = async function syncRrhhPanel(pin) {
-    const api = window.SapevAPI;
-    const listFn = api?.listApplicants || api?.listApplications;
-    if (!listFn || !pin) return;
+(()=>{
+  const renderOrig = render;
+  const localAppsSnapshot = (() => {
     try {
-      const res = await listFn.call(api, pin);
-      const apps = Array.isArray(res) ? res : (res?.items || res?.apps || res?.applicants || res?.data);
-      if (!Array.isArray(apps)) return;
-      DB.apps = apps;
-      if (Array.isArray(res?.rhchat)) DB.rhchat = res.rhchat;
-      if (Array.isArray(res?.logs)) DB.logs = res.logs;
-      save();
+      const raw = JSON.parse(localStorage.getItem("sapev") || "null");
+      return raw && Array.isArray(raw.apps) ? raw.apps.filter(x => x && /^SAPEV-[0-9]{4,10}$/.test(x.code || "")) : [];
+    } catch (e) {
+      return [];
+    }
+  })();
+
+  let cloud = null;
+  let cloudReady = false;
+  let cloudUser = null;
+  let cloudRole = { isAdmin: false, isStaff: false, staffCup: "", email: "", uid: "" };
+  let cloudMsg = "";
+  let cloudBusy = false;
+  let subscribedMode = "";
+  let subscribedCode = "";
+  let remoteApps = [];
+  let remoteStaff = [];
+  let remoteChat = [];
+  let remoteAudit = [];
+  let detailCache = {};
+  let seenMsgs = {};
+  let editDirtySnapshot = null;
+
+  const isTyping = () => {
+    const el = document.activeElement;
+    return Boolean(el && el.matches("input,textarea,select"));
+  };
+
+  const mergeAppDetails = (a) => {
+    const d = detailCache[a.code];
+    if (!d) return a;
+    return {
+      ...a,
+      msgs: d.msgs || [],
+      hist: d.hist || [],
+      san: d.san || [],
+      cert: d.cert || [],
+      hh: d.hh || [],
+    };
+  };
+
+  const applyRemoteApps = (forceRender) => {
+    if (!cloudUser) {
+      DB.apps = [];
+      DB.staff = [];
+      DB.rhchat = [];
+      DB.audit = [];
+      return;
+    }
+    const editingCode = (V.tab === "rh" && V.sel) ? V.sel : (V.ed && V.code ? V.code : null);
+    const prevEditing = editingCode ? DB.apps.find(x => x.code === editingCode) : null;
+    DB.apps = remoteApps.map(raw => {
+      const merged = mergeAppDetails(raw);
+      if (editingCode && raw.code === editingCode && V.ed && prevEditing) {
+        return { ...merged, f: prevEditing.f };
+      }
+      return merged;
+    });
+    DB.staff = remoteStaff;
+    DB.rhchat = remoteChat;
+    DB.audit = remoteAudit;
+    if (forceRender || !isTyping()) {
       render(true);
-    } catch (err) {
-      console.warn("Fallo sync remoto RR. HH.:", err);
+    } else {
+      checkNotify();
     }
   };
-  window.addEventListener("sapev:ready", () => {
-    const pin = window.RH_PIN || localStorage.getItem("sapev_rh_pin") || "";
-    if (pin) window.syncRrhhPanel(pin);
-  });
+
+  const checkNotify = () => {
+    const a = A();
+    if (!a || !Array.isArray(a.msgs)) return;
+    const n = a.msgs.length;
+    if (seenMsgs[a.code] !== undefined && seenMsgs[a.code] < n && window.Notification && Notification.permission === "granted") {
+      try {
+        new Notification("S.A.Pe.V.", { body: a.msgs[n - 1].t || "Tenés una novedad." });
+      } catch (e) {}
+    }
+    seenMsgs[a.code] = n;
+  };
+
+  const syncSubscriptions = () => {
+    if (!cloud || !cloudReady) return;
+    if (!cloudUser) {
+      cloud.clearSubscriptions();
+      subscribedMode = "";
+      subscribedCode = "";
+      remoteApps = [];
+      remoteStaff = [];
+      remoteChat = [];
+      remoteAudit = [];
+      detailCache = {};
+      V.rh = false;
+      V.who = null;
+      V.me = null;
+      applyRemoteApps(true);
+      return;
+    }
+
+    const wantMode = cloudRole.isStaff ? "staff" : "user";
+    if (subscribedMode !== wantMode) {
+      subscribedMode = wantMode;
+      subscribedCode = "";
+      detailCache = {};
+      if (wantMode === "staff") {
+        V.rh = true;
+        V.who = { cup: cloudRole.staffCup || (cloudRole.isAdmin ? "C1-ADMIN" : cloudRole.email), adm: cloudRole.isAdmin ? 1 : 0 };
+        cloud.subscribeStaffApplications(
+          (list) => {
+            remoteApps = list;
+            if (!V.code && list.length === 1 && V.tab === "seg") V.code = list[0].code;
+            applyRemoteApps(false);
+          },
+          () => { V.err = "No se pudieron cargar las postulaciones de la nube."; render(true); }
+        );
+        cloud.subscribeRhWorkspace({
+          onStaff: (st) => { remoteStaff = st; applyRemoteApps(false); },
+          onChat: (ch) => { remoteChat = ch; applyRemoteApps(false); },
+          onAudit: (au) => { remoteAudit = au; applyRemoteApps(false); },
+        });
+      } else {
+        V.rh = false;
+        V.who = null;
+        remoteStaff = [];
+        remoteChat = [];
+        remoteAudit = [];
+        cloud.subscribeOwnApplications(
+          (list) => {
+            remoteApps = list;
+            if ((!V.code || !list.some(x => x.code === V.code)) && list.length) {
+              V.code = list[0].code;
+            }
+            if (list.length) V.me = V.code || list[0].code;
+            applyRemoteApps(false);
+          },
+          () => { V.err = "No se pudieron cargar tus datos de la nube."; render(true); }
+        );
+      }
+    }
+
+    const activeCode = V.tab === "rh" ? V.sel : (V.tab === "seg" ? V.code : null);
+    const wantNotes = Boolean(V.tab === "rh" && cloudRole.isStaff);
+    const subKey = activeCode ? `${activeCode}|${wantNotes ? 1 : 0}` : "";
+    if (activeCode && DB.apps.some(x => x.code === activeCode)) {
+      if (subscribedCode !== subKey) {
+        subscribedCode = subKey;
+        cloud.subscribeAppDetails(activeCode, wantNotes, (details) => {
+          detailCache[activeCode] = details;
+          applyRemoteApps(false);
+        });
+      }
+    } else if (subscribedCode) {
+      subscribedCode = "";
+      cloud.clearDetailSubscriptions();
+    }
+  };
+
+  const userBar = () => {
+    if (!cloudUser) return "";
+    const roleTag = cloudRole.isAdmin ? " · Administrador C1" : (cloudRole.isStaff ? " · RR. HH." : "");
+    return `<div class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(cloudUser.email || "")}</b>${roleTag}</span><button class="btn l" style="padding:6px 12px" onclick="cloudSignOut()">Cerrar sesión</button></div>`;
+  };
+
+  const googleCard = (title, desc, btnLabel) => `
+    <div class="card">
+      <h3 style="margin-top:0">${title}</h3>
+      <p class="hint">${desc}</p>
+      <div class="row">
+        <button class="btn v" onclick="cloudSignIn()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Ingresando..." : btnLabel}</button>
+      </div>
+      ${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}
+      ${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}
+    </div>`;
+
+  const legacyImportCard = () => {
+    if (!cloudRole.isAdmin) return "";
+    const missing = localAppsSnapshot.filter(la => !remoteApps.some(ra => ra.code === la.code));
+    if (!missing.length) return "";
+    return `<div class="card">
+      <h3 style="margin-top:0">Postulaciones locales detectadas en este dispositivo</h3>
+      <p class="hint">Se encontraron <b>${missing.length}</b> postulación(es) guardadas solo en este navegador (${missing.map(x => esc(x.code)).join(", ")}). Subilas a la nube para verlas en todos los dispositivos.</p>
+      <div class="row"><button class="btn v" onclick="cloudImportLegacy()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Subiendo..." : "Subir postulaciones locales a la nube"}</button></div>
+    </div>`;
+  };
+
+  const staffPanelCloud = () => {
+    const st = DB.staff || [];
+    const approved = DB.apps.filter(x => x.res === "ap");
+    return `<div class="card">
+      <h3 style="margin-top:0">Miembros de RR. HH. (sincronizados en la nube)</h3>
+      ${st.map(s => `<p>${esc(s.cup)} · <b>${esc(s.email)}</b> · ${s.active ? "activo" : "dado de baja"} <button class="btn l" data-email="${esc(s.email)}" onclick="toggleStCloud(this.dataset.email,${s.active ? 0 : 1})">${s.active ? "Dar de baja" : "Reactivar"}</button></p>`).join("") || '<p class="hint">Todavía no hay miembros.</p>'}
+      <div class="g">
+        <div>
+          <label>Voluntario aprobado (opcional, autocompleta)</label>
+          <select id="sc" onchange="fillStaffFromApp(this.value)">
+            <option value="">Elegir...</option>
+            ${approved.map(x => `<option value="${esc(x.code)}">${esc(x.f.nom + " " + x.f.ape)}${x.cup ? " · C.U.P. " + esc(x.cup) : ""}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label>Correo de Google autorizado</label>
+          <input id="se" type="email" placeholder="nombre@gmail.com">
+        </div>
+        <div>
+          <label>Nombre / etiqueta (ej. C.U.P. y nombre)</label>
+          <input id="sk" placeholder="C.U.P. / Nombre completo">
+        </div>
+      </div>
+      <div class="row"><button class="btn v" onclick="addSt()">Dar acceso a RR. HH.</button></div>
+      <p class="hint">El miembro ingresará en «Dirección de RR. HH.» usando su cuenta de Google desde cualquier dispositivo.</p>
+    </div>`;
+  };
+
+  window.fillStaffFromApp = (code) => {
+    const v = DB.apps.find(x => x.code === code);
+    if (!v) return;
+    const se = $("se"), sk = $("sk");
+    if (se) se.value = (v.ownerEmail || v.f.mail || "").trim().toLowerCase();
+    if (sk) sk.value = (v.cup ? "C.U.P. " + v.cup + " · " : v.code + " · ") + (v.f.nom || "") + " " + (v.f.ape || "");
+  };
+
+  window.cloudSignIn = async () => {
+    if (!cloud) { V.err = "Conectando con la nube... intentá en un segundo."; return render(true); }
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      await cloud.signInWithGoogle();
+      cloudBusy = false;
+      syncSubscriptions();
+      render(true);
+    } catch (e) {
+      cloudBusy = false;
+      V.err = e && e.code === "auth/popup-closed-by-user"
+        ? "Se cerró la ventana de inicio de sesión."
+        : "No se pudo iniciar sesión con Google. Verificá que las ventanas emergentes estén permitidas.";
+      render(true);
+    }
+  };
+
+  window.cloudSignOut = async () => {
+    if (!cloud) return;
+    cloudMsg = "";
+    V.err = "";
+    V.sel = null;
+    V.code = null;
+    V.me = null;
+    V.ed = false;
+    V.vk = null;
+    await cloud.signOut();
+    render(true);
+  };
+
+  window.cloudImportLegacy = async () => {
+    if (!cloud || !cloudRole.isAdmin) return;
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      const missing = localAppsSnapshot.filter(la => !remoteApps.some(ra => ra.code === la.code));
+      const n = await cloud.importLocalLegacyApps(missing, fget);
+      cloudMsg = n ? `Se subieron ${n} postulación(es) a la nube.` : "Todas las postulaciones locales ya estaban en la nube.";
+    } catch (e) {
+      V.err = "No se pudieron subir las postulaciones locales.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  window.toggleStCloud = async (email, active) => {
+    if (!cloud || !cloudRole.isAdmin) return;
+    try {
+      await cloud.toggleStaffMember(email, Boolean(active));
+      await cloud.addAuditLog(V.who.cup, "-", (active ? "Reactivó" : "Dio de baja") + " acceso RR. HH. a " + email);
+    } catch (e) {
+      V.err = "No se pudo actualizar el permiso del miembro.";
+      render(true);
+    }
+  };
+
+  window.openAppCode = (code) => {
+    V.code = code;
+    V.ed = false;
+    V.vk = null;
+    V.err = "";
+    syncSubscriptions();
+    render(true);
+  };
+
+  window.avisos = async () => {
+    if (!window.Notification) {
+      V.err = "Este navegador no permite notificaciones.";
+      return render(true);
+    }
+    if (await Notification.requestPermission() !== "granted") {
+      V.err = "Las notificaciones están bloqueadas en el navegador.";
+    }
+    render(true);
+  };
+
+  // Override upload to keep images compact for Firestore and upload replacement files directly to cloud
+  photo = function (inp) {
+    const fl = inp.files[0];
+    if (!fl) return;
+    const r = new FileReader();
+    r.onload = () => {
+      const im = new Image();
+      im.onload = async () => {
+        const c = document.createElement("canvas");
+        const s = Math.min(im.width, im.height);
+        const z = Math.min(s, 480);
+        c.width = c.height = z;
+        c.getContext("2d").drawImage(im, (im.width - s) / 2, (im.height - s) / 2, s, s, 0, 0, z, z);
+        F().foto = c.toDataURL("image/jpeg", 0.78);
+        if ((V.tab === "rh" && V.sel) || (V.ed && V.code)) {
+          const a = V.tab === "rh" ? SEL() : A();
+          if (a && cloud && cloudUser) {
+            try {
+              await cloud.updateApplicationFields(a.code, a, ["f"]);
+              if (V.tab === "rh") await cloud.addAuditLog(V.who.cup, a.code, "Foto actualizada");
+            } catch (e) {
+              V.err = "No se pudo guardar la foto en la nube.";
+            }
+          }
+        }
+        render(true);
+      };
+      im.src = r.result;
+    };
+    r.readAsDataURL(fl);
+  };
+
+  qrUp = function (el) {
+    const fl = el.files[0];
+    if (!fl) return;
+    const a = SEL();
+    if (!a) return;
+    const r = new FileReader();
+    r.onload = () => {
+      const im = new Image();
+      im.onload = async () => {
+        const c = document.createElement("canvas");
+        c.width = c.height = 300;
+        c.getContext("2d").drawImage(im, 0, 0, 300, 300);
+        let data = c.toDataURL("image/png");
+        if (data.length > 150000) data = c.toDataURL("image/jpeg", 0.82);
+        a.qrImg = data;
+        try {
+          if (cloud && cloudUser) {
+            await cloud.updateApplicationFields(a.code, a, ["qrImg"]);
+            await cloud.addAuditLog(V.who.cup, a.code, "Imagen QR actualizada");
+          }
+        } catch (e) {
+          V.err = "No se pudo guardar la imagen QR.";
+        }
+        render(true);
+      };
+      im.src = r.result;
+    };
+    r.readAsDataURL(fl);
+  };
+
+  upl = function (k, el) {
+    const fl = el.files[0];
+    if (!fl) return;
+    if (fl.size > 2500 * 1024) {
+      V.err = "El archivo pesa " + Math.round(fl.size / 1024) + " KB; el máximo es 2500 KB.";
+      return render(true);
+    }
+    if (!(fl.type === "application/pdf" || fl.type.startsWith("image/"))) {
+      V.err = "Subí un PDF o una imagen.";
+      return render(true);
+    }
+    V.err = "";
+    const f = F();
+    const code = V.tab === "rh" ? V.sel : (V.ed ? V.code : null);
+    f.files = f.files || {};
+    f.files[k] = { name: fl.name, type: fl.type, size: fl.size, fileId: "file_" + k };
+    f[k] = fl.name;
+    if (code && cloud && cloudUser) {
+      cloudBusy = true;
+      render(true);
+      cloud.uploadFile(code, k, fl, false)
+        .then(async (meta) => {
+          f.files[k] = meta;
+          const a = V.tab === "rh" ? SEL() : A();
+          if (a) {
+            await cloud.updateApplicationFields(code, a, ["f"]);
+            if (V.tab === "rh") await cloud.addAuditLog(V.who.cup, code, "Documento actualizado: " + (DL[k] || k));
+          }
+          cloudMsg = "Archivo guardado en la nube.";
+        })
+        .catch(() => {
+          V.err = "No se pudo subir el archivo a la nube.";
+        })
+        .finally(() => {
+          cloudBusy = false;
+          render(true);
+        });
+    } else {
+      V.pend[k] = fl;
+      render(true);
+    }
+  };
+
+  ver = async function (k) {
+    if (V.vk === k) { V.vk = null; return render(true); }
+    const a = V.tab === "rh" ? SEL() : A();
+    if (!a) return;
+    const m = (a.f.files || {})[k];
+    let b = null;
+    try {
+      if (cloud && cloudUser) {
+        b = await cloud.downloadFileBlob(a.code, (m && m.fileId) || ("file_" + k));
+      }
+      if (!b) {
+        b = m && m.data ? dataBlob(m.data) : await fget(a.code + "|" + k);
+      }
+    } catch (e) {}
+    if (!b) {
+      V.vk = null;
+      V.err = "No se encontró el archivo en la nube.";
+      return render(true);
+    }
+    V.err = "";
+    V.vurl = URL.createObjectURL(b);
+    V.vt = b.type || (m && m.type) || "";
+    V.vk = k;
+    render(true);
+  };
+
+  bajaC = async function (c, k, i) {
+    const a = DB.apps.find(x => x.code === c);
+    const item = a && (a[k] || [])[i];
+    if (!item) return;
+    let b = null;
+    try {
+      if (cloud && cloudUser && item.fileId) {
+        b = await cloud.downloadFileBlob(c, item.fileId);
+      }
+      if (!b) b = await fget(c + "|" + k + i);
+    } catch (e) {}
+    if (!b) {
+      V.err = "Archivo no encontrado en la nube.";
+      return render(true);
+    }
+    const l = document.createElement("a");
+    l.href = URL.createObjectURL(b);
+    l.download = item.name || "archivo";
+    l.click();
+  };
+
+  send = async function () {
+    if (!cloud) { V.err = "Conectando con la nube... intentá en unos segundos."; return render(true); }
+    if (!cloudUser) {
+      try {
+        await cloud.signInWithGoogle();
+      } catch (e) {
+        V.err = "Debés ingresar con Google para enviar tu postulación y poder verla desde cualquier dispositivo.";
+        return render(true);
+      }
+    }
+    const f = { ...F() };
+    const code = "SAPEV-" + String(Math.floor(Math.random() * 900000 + 100000));
+    const appObj = {
+      code, f, at: Date.now(), res: "", et: ["P", "P", "P"],
+      cat: "", cup: "", cargos: "", rot: "", qrUrl: "", qrImg: "",
+      cred: false, credAt: 0, msgs: [], hist: [], san: [], cert: [], hh: [],
+    };
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      await cloud.createApplication(appObj, V.pend);
+      V.pend = {};
+      V.code = code;
+      V.me = code;
+      V.tab = "seg";
+      V.f = {};
+      V.step = 0;
+      cloudMsg = "Tu postulación se guardó en la nube. Podés consultarla desde cualquier dispositivo ingresando con tu cuenta de Google.";
+      syncSubscriptions();
+    } catch (e) {
+      V.err = "No se pudo enviar tu postulación a la nube. Verificá tu conexión e intentá nuevamente.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  sendMsg = async function (w) {
+    const a = V.tab === "rh" ? SEL() : A();
+    const i = $("mm");
+    const t = i ? i.value.trim() : "";
+    if (!a || !t || !cloud || !cloudUser) return;
+    i.value = "";
+    try {
+      await cloud.addMessage(a.code, w, t, w === "t" ? (V.who?.cup || "RR. HH.") : (a.f.nom || "Postulante"));
+      if (w === "t") await cloud.addAuditLog(V.who.cup, a.code, "Envió un mensaje");
+    } catch (e) {
+      V.err = "No se pudo enviar el mensaje.";
+      render(true);
+    }
+  };
+
+  saveEd = async function () {
+    const a = A();
+    if (!a || !cloud || !cloudUser) return;
+    cloudBusy = true;
+    V.err = "";
+    try {
+      await cloud.updateApplicationFields(a.code, a, ["f"]);
+      await cloud.addHistory(a.code, "Datos actualizados por el voluntario");
+      V.ed = false;
+      cloudMsg = "Tus datos se actualizaron en la nube.";
+    } catch (e) {
+      V.err = "No se pudieron guardar los cambios.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  setEt = async function (i, v) {
+    const a = SEL();
+    if (!a || !cloud || !cloudRole.isStaff) return;
+    a.et[i] = v;
+    const msg = ET[i] + ": " + ETL[v][0];
+    try {
+      await cloud.updateApplicationFields(a.code, a, ["et"]);
+      await cloud.addHistory(a.code, msg);
+      await cloud.addMessage(a.code, "t", msg + ".", V.who.cup);
+      await cloud.addAuditLog(V.who.cup, a.code, msg);
+    } catch (e) {
+      V.err = "No se pudo actualizar la etapa.";
+      render(true);
+    }
+  };
+
+  dec = async function (r) {
+    if (!V.who || !V.who.adm || !cloud) return;
+    const a = SEL();
+    if (!a) return;
+    if (r === "ap" && !a.et.every(x => x === "SI")) {
+      $("rm").innerHTML = '<div class="err">Para aprobar, las tres etapas deben estar en «Sí».</div>';
+      return;
+    }
+    let note = "";
+    if (r === "re") {
+      const h = $("rm");
+      if (!$("mt")) {
+        h.innerHTML = '<label>Motivo del rechazo (obligatorio)</label><textarea id="mt"></textarea><div class="row"><button class="btn r" onclick="dec(\'re\')">Confirmar rechazo</button></div>';
+        return;
+      }
+      note = $("mt").value.trim();
+      if (!note) {
+        h.insertAdjacentHTML("beforeend", '<div class="err">Escribí el motivo.</div>');
+        return;
+      }
+    }
+    a.res = r;
+    try {
+      await cloud.updateApplicationFields(a.code, a, ["res"]);
+      if (r === "ap") {
+        await cloud.addMessage(a.code, "t", "¡Felicitaciones! Tu postulación fue aprobada.", V.who.cup);
+        await cloud.addHistory(a.code, "Postulación aprobada");
+        await cloud.addAuditLog(V.who.cup, a.code, "Postulación aprobada");
+      } else {
+        await cloud.addMessage(a.code, "t", "Tu postulación no fue aprobada. Motivo: " + note, V.who.cup);
+        await cloud.addHistory(a.code, "Postulación rechazada");
+        await cloud.addAuditLog(V.who.cup, a.code, "Postulación rechazada");
+      }
+      cloudMsg = r === "ap" ? "Postulación aprobada y sincronizada." : "Postulación rechazada y sincronizada.";
+    } catch (e) {
+      V.err = "No se pudo guardar la decisión.";
+    }
+    render(true);
+  };
+
+  edit = async function (g) {
+    const a = SEL();
+    if (!a || !cloud || !cloudRole.isStaff) return;
+    const f = a.f;
+    f.nom = $("e1").value;
+    f.ape = $("e2").value;
+    f[f.pu === "as" ? "titulo" : f.pu === "ag" ? "colegio" : "carrera"] = $("e3").value;
+    a.cat = $("e4").value;
+    a.cup = $("e5").value;
+    a.rot = $("e8").value;
+    a.cargos = $("e6").value;
+    a.qrUrl = $("e7").value.trim();
+    const keys = ["f", "cat", "cup", "rot", "cargos", "qrUrl"];
+    if (g) {
+      if (!a.cat) {
+        $("gm").innerHTML = '<div class="err">Asigná una categoría antes de generar la credencial.</div>';
+        return;
+      }
+      a.cred = true;
+      a.credAt = a.credAt || Date.now();
+      keys.push("cred", "credAt");
+    }
+    try {
+      await cloud.updateApplicationFields(a.code, a, keys);
+      if (g) {
+        await cloud.addMessage(a.code, "t", "Tu credencial ya está disponible en «Mi perfil».", V.who.cup);
+        await cloud.addHistory(a.code, "Credencial generada");
+        await cloud.addAuditLog(V.who.cup, a.code, "Credencial generada");
+      } else {
+        await cloud.addHistory(a.code, "Datos editados por RR. HH.");
+        await cloud.addAuditLog(V.who.cup, a.code, "Datos editados por RR. HH.");
+      }
+      cloudMsg = "Cambios guardados en la nube.";
+    } catch (e) {
+      V.err = "No se pudieron guardar los cambios.";
+    }
+    render(true);
+  };
+
+  del2 = async function () {
+    if (!V.dok || !cloud || !cloudRole.isAdmin) return;
+    const code = V.sel;
+    try {
+      await cloud.deleteApplication(code);
+      await cloud.addAuditLog(V.who.cup, code, "Postulación eliminada definitivamente");
+      V.sel = null;
+      V.dok = false;
+      cloudMsg = "Postulación eliminada.";
+    } catch (e) {
+      V.err = "No se pudo eliminar la postulación.";
+    }
+    render(true);
+  };
+
+  envC = async function (k, hasFile) {
+    const a = SEL();
+    const t = $("tx_" + k) ? $("tx_" + k).value.trim() : "";
+    const fl = hasFile && $("fl_" + k) ? $("fl_" + k).files[0] : null;
+    if (!a || (!t && !fl) || !cloud || !cloudRole.isStaff) return;
+    if (fl && fl.size > 2500 * 1024) {
+      V.err = "Máximo 2500 KB.";
+      return render(true);
+    }
+    cloudBusy = true;
+    V.err = "";
+    render(true);
+    try {
+      if (k === "san") {
+        await cloud.addSanction(a.code, t, V.who.cup);
+        await cloud.addAuditLog(V.who.cup, a.code, "Sanción enviada");
+      } else {
+        await cloud.addCertification(a.code, t, V.who.cup, fl);
+        await cloud.addAuditLog(V.who.cup, a.code, "Certificación enviada");
+      }
+      cloudMsg = (k === "san" ? "Sanción" : "Certificación") + " enviada y sincronizada.";
+    } catch (e) {
+      V.err = "No se pudo enviar.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  addHH = async function () {
+    const a = SEL();
+    const t = $("hhx") ? $("hhx").value.trim() : "";
+    if (!a || !t || !cloud || !cloudRole.isStaff) return;
+    $("hhx").value = "";
+    try {
+      await cloud.addInternalNote(a.code, t, V.who.cup);
+      await cloud.addAuditLog(V.who.cup, a.code, "Historial interno: registro agregado");
+    } catch (e) {
+      V.err = "No se pudo registrar la nota interna.";
+      render(true);
+    }
+  };
+
+  addSt = async function () {
+    if (!cloud || !cloudRole.isAdmin) return;
+    const email = ($("se")?.value || "").trim().toLowerCase();
+    const cup = ($("sk")?.value || "").trim();
+    const code = $("sc")?.value || "";
+    if (!/\S+@\S+\.\S+/.test(email) || cup.length < 3) {
+      V.err = "Ingresá un correo de Google válido y un nombre o etiqueta.";
+      return render(true);
+    }
+    try {
+      await cloud.saveStaffMember(email, cup, code, V.who.cup);
+      await cloud.addAuditLog(V.who.cup, "-", "Dio acceso RR. HH. a " + cup + " (" + email + ")");
+      cloudMsg = "Acceso otorgado a " + email + ".";
+      V.err = "";
+    } catch (e) {
+      V.err = "No se pudo guardar el miembro de RR. HH.";
+    }
+    render(true);
+  };
+
+  window.chatRH = async () => {
+    const el = $("chat");
+    const t = el ? el.value.trim() : "";
+    if (!t || !V.who || !cloud || !cloudRole.isStaff) return;
+    el.value = "";
+    try {
+      await cloud.addRhChat(t, V.who.cup);
+    } catch (e) {
+      V.err = "No se pudo enviar el mensaje interno.";
+      render(true);
+    }
+  };
+
+  staffPanel = staffPanelCloud;
+
+  seg = function () {
+    if (!cloudReady) return `<div class="card"><p class="hint">Conectando con la nube...</p></div>`;
+    if (!cloudUser) {
+      return `<h2>Seguir mi postulación / Mi perfil</h2>` + googleCard(
+        "Ingresá a tu cuenta",
+        "Iniciá sesión con Google para ver tus postulaciones, mensajes, perfil y credencial desde cualquier dispositivo.",
+        "Ingresar con Google"
+      );
+    }
+    const bell = `<div class="row"><button class="btn l" onclick="avisos()">${window.Notification && Notification.permission === "granted" ? "🔔 Notificaciones activadas" : "🔔 Activar notificaciones"}</button></div>`;
+    if (!DB.apps.length) {
+      return `<h2>Seguir mi postulación / Mi perfil</h2>${userBar()}${bell}<div class="card"><p>No hay postulaciones asociadas a <b>${esc(cloudUser.email || "")}</b>.</p><p class="hint">Podés iniciar una nueva desde la pestaña «Postularme». Si enviaste una postulación con otro correo, ingresá con esa cuenta de Google o consultá a RR. HH.</p></div>${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}`;
+    }
+    const switcher = DB.apps.length > 1
+      ? `<div class="card"><label>Tus postulaciones</label><div class="row" style="margin-top:6px;justify-content:flex-start">${DB.apps.map(x => `<button class="btn ${x.code === V.code ? "" : "l"}" data-code="${esc(x.code)}" onclick="openAppCode(this.dataset.code)">${esc(x.code)} · ${esc(x.f.nom || "")}</button>`).join("")}</div></div>`
+      : "";
+    const a = A() || DB.apps[0];
+    if (a && V.code !== a.code) V.code = a.code;
+    if (V.ed && a.res === "ap") return userBar() + editView(a) + (V.err ? `<div class="err">${esc(V.err)}</div>` : "");
+    const f = a.f;
+    const m = a.res === "ap"
+      ? "¡Tu postulación fue aprobada! Podés editar tus datos y, cuando RR. HH. la genere, ver tu credencial."
+      : a.res === "re"
+        ? "Tu postulación no fue aprobada. Mirá el motivo en los mensajes."
+        : a.et[0] !== "SI"
+          ? "Recursos Humanos está revisando tu formulario."
+          : a.et[1] !== "SI"
+            ? "Pronto vamos a coordinar tu entrevista por acá y por WhatsApp."
+            : a.et[2] !== "SI"
+              ? "Falta el Acuerdo de Personal Voluntario: leelo y esperá la confirmación."
+              : "Completaste las tres etapas. Esperá el resultado final de RR. HH.";
+    return `${userBar()}${bell}${switcher}
+      ${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}
+      ${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}
+      <div class="hero"><h2 style="margin:0">Hola, ${esc((f.nom || "").split(" ")[0])}</h2><div>${PUESTOS[f.pu]?.n || ""} · Código <b>${esc(a.code)}</b> · Enviada el ${fmt(a.at)}</div><div class="m">${m}</div></div>
+      <div class="card"><h3 style="margin-top:0">Etapas de tu postulación</h3>${etapas(a)}<p>Resultado final: <span class="pill">${a.res === "ap" ? "✓ Aprobada" : a.res === "re" ? "✗ No aprobada" : "⏳ Pendiente"}</span></p><div class="ok-b"><b>¡Gracias por la paciencia!</b> Acá se coordinará la entrevista y se comunicará todo sobre tu postulación.</div></div>
+      ${a.cred ? `<div class="card"><h3 style="margin-top:0">Mi credencial</h3>${credCard(a)}</div>` : ""}
+      <div class="card"><h3 style="margin-top:0">Mensajes con el equipo</h3>${(a.msgs || []).map(x => `<div class="msg ${x.w}">${esc(x.t)}</div>`).join("") || '<p class="hint">Todavía no hay mensajes.</p>'}<div style="display:flex;gap:8px;margin-top:8px"><input id="mm" placeholder="Escribí a Recursos Humanos..." onkeydown="if(event.key=='Enter')sendMsg('u')"><button class="btn v" onclick="sendMsg('u')">Enviar</button></div></div>
+      ${canal(a, "san", "Sanciones")}${canal(a, "cert", "Certificaciones")}
+      <div class="g"><div class="card"><h3 style="margin-top:0">Historial</h3>${(a.hist || []).map(h => `<p><span class="hint">${fmt(h[0])}</span><br><b>${esc(h[1])}</b></p>`).join("") || '<p class="hint">Sin registros.</p>'}</div><div class="card"><h3 style="margin-top:0">Mis documentos</h3>${docs(a, false)}</div></div>
+      <div class="card"><h3 style="margin-top:0">Lo que nos enviaste</h3>${a.res === "ap" ? `<button class="btn v" onclick="V.ed=true;V.err='';render()">Editar mis datos</button>` : '<p class="hint">🔒 Podés verlo cuando quieras. Vas a poder editarlo una vez que tu postulación sea aprobada.</p>'}<div class="g">${summary(f)}</div></div>`;
+  };
+
+  const rhBase = rh;
+  rh = function () {
+    if (!cloudReady) return `<h2>Dirección de Recursos Humanos</h2><div class="card"><p class="hint">Conectando con la nube...</p></div>`;
+    if (!cloudUser) {
+      return `<h2>Dirección de Recursos Humanos</h2>` + googleCard(
+        "Acceso de RR. HH. y Administrador C1",
+        "Ingresá con tu cuenta de Google autorizada para ver y gestionar las postulaciones en tiempo real desde cualquier dispositivo.",
+        "Ingresar con Google (C1 / RR. HH.)"
+      );
+    }
+    if (!cloudRole.isStaff) {
+      return `<h2>Dirección de Recursos Humanos</h2>${userBar()}<div class="card"><div class="err">La cuenta <b>${esc(cloudUser.email || "")}</b> no tiene permisos de RR. HH. Pedile al Administrador C1 que habilite tu correo en «Miembros de RR. HH.».</div></div>`;
+    }
+    const adm = cloudRole.isAdmin;
+    const top = `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(V.who.cup)}</b> · ${esc(cloudUser.email || "")} ${adm ? "· Administrador C1" : "· RR. HH."}</span><button class="btn l" onclick="cloudSignOut()">Salir</button></div>`;
+    const notices = `${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}`;
+    const a = DB.apps.find(x => x.code === V.sel);
+    if (!a) {
+      return `${top}${notices}${adm ? legacyImportCard() : ""}${adm ? staffPanelCloud() : ""}
+        <h2>Postulaciones (${DB.apps.length})</h2>
+        <div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${DB.apps.map(x => `<tr><td>${esc(x.code)}</td><td>${esc((x.f.nom || "") + " " + (x.f.ape || ""))}</td><td>${PUESTOS[x.f.pu]?.n || ""}</td><td>${x.et.map(s => ETL[s][1]).join(" ")}</td><td><span class="pill">${x.res === "ap" ? "Aprobada" : x.res === "re" ? "Rechazada" : "En proceso"}</span></td><td><button class="btn" onclick="V.sel='${esc(x.code)}';V.vk=null;V.dok=false;V.err='';cloudMsg='';render()">Abrir</button></td></tr>`).join("") || '<tr><td colspan="6">Todavía no hay postulaciones registradas.</td></tr>'}</table></div>
+        ${auditPanel()}
+        <div class="card"><h3>Chat interno de RR. HH.</h3><div style="max-height:260px;overflow:auto">${(DB.rhchat || []).map(m => `<div class="msg t"><b>${esc(m.u)}</b>: ${esc(m.t)}<br><span class="hint">${fmt(m.at)}</span></div>`).join("") || '<p class="hint">Sin mensajes todavía.</p>'}</div><div style="display:flex;gap:8px;margin-top:8px"><input id="chat" placeholder="Escribir al equipo" onkeydown="if(event.key=='Enter')chatRH()"><button class="btn" onclick="chatRH()">Enviar</button></div></div>`;
+    }
+    const f = a.f, est = f.carrera || f.titulo || f.colegio || "";
+    return `${top}${notices}
+      <button class="btn l" onclick="V.sel=null;cloudMsg='';render()">← Volver</button>
+      <h2 style="margin-top:12px">${esc((f.nom || "") + " " + (f.ape || ""))} <span class="pill">${esc(a.code)}</span></h2>
+      <div class="card"><h3 style="margin-top:0">Seguimiento por etapas</h3><div class="g">${ET.map((x, i) => `<div><label>¿Pasó la ${x}?</label><select onchange="setEt(${i},this.value)" ${a.res && !adm ? "disabled" : ""}>${["SI", "NO", "P"].map(v => `<option value="${v}"${a.et[i] === v ? " selected" : ""}>${ETL[v][0].toUpperCase()}</option>`).join("")}</select></div>`).join("")}</div></div>
+      <div class="card"><h3 style="margin-top:0">Decisión</h3><p>Estado: <b>${a.res === "ap" ? "Aprobada" : a.res === "re" ? "Rechazada" : "En proceso"}</b></p><div class="row" style="margin-top:0">${a.res ? "" : adm ? `<button class="btn v" onclick="dec('ap')">Aprobar postulación</button><button class="btn r" onclick="dec('re')">Rechazar postulación</button>` : '<p class="hint">Solo el administrador C1 aprueba o rechaza.</p>'}</div><div id="rm"></div></div>
+      <div class="card"><h3 style="margin-top:0">Datos y credencial</h3><div class="g"><div><label>Nombres</label><input id="e1" value="${esc(f.nom)}"></div><div><label>Apellidos</label><input id="e2" value="${esc(f.ape)}"></div><div><label>Estudios / título</label><input id="e3" value="${esc(est)}"></div><div><label>Categoría</label><select id="e4">${opts([1, 2, 3, 4, 5], a.cat, "Sin asignar")}</select></div><div><label>N° de C.U.P.</label><input id="e5" value="${esc(a.cup)}"></div><div><label>Rótulo de estudios</label><select id="e8">${opts(["Estudiante", "Graduado", "Graduada"], a.rot, "Automático")}</select></div><div><label>Enlace QR (opcional)</label><input id="e7" value="${esc(a.qrUrl)}" placeholder="https://..."></div></div>
+      <label>Cargos (uno por línea)</label><textarea id="e6">${esc(a.cargos)}</textarea><label>QR como imagen (opcional)</label><input type="file" accept="image/*" onchange="qrUp(this)">${a.qrImg ? `<img src="${a.qrImg}" style="width:80px;margin-top:6px">` : ""}<p class="hint">Con enlace, la app genera el QR; con imagen, usa esa. Sin ninguno, genera uno con el código de la postulación.</p>
+      <div class="row"><button class="btn l" onclick="edit()">Guardar cambios</button>${a.res === "ap" ? `<button class="btn" onclick="edit(1)">${a.cred ? "Actualizar" : "Generar"} credencial</button>` : ""}</div><div id="gm"></div></div>
+      <div class="card"><h3 style="margin-top:0">Documentos y foto</h3>${docs(a, true)}${a.f.foto ? `<p><a class="btn l" href="${a.f.foto}" download="foto-${esc(a.code)}.jpg">Descargar foto en alta calidad</a></p>` : ""}<label>Reemplazar fotografía</label><input type="file" accept="image/*" onchange="photo(this)"></div>
+      <div class="card"><h3 style="margin-top:0">Lo que envió</h3><div class="g">${summary(f)}</div></div>
+      <div class="card"><h3 style="margin-top:0">Mensajes</h3>${(a.msgs || []).map(m => `<div class="msg ${m.w}">${esc(m.t)}</div>`).join("")}<div style="display:flex;gap:8px;margin-top:8px"><input id="mm" placeholder="Mensaje al postulante..." onkeydown="if(event.key=='Enter')sendMsg('t')"><button class="btn v" onclick="sendMsg('t')">Enviar</button></div></div>
+      ${a.cred ? credCard(a) : ""}
+      ${canalRH(a, "san", "Sanciones")}${canalRH(a, "cert", "Certificaciones (imagen o PDF)", 1)}${histRH(a)}
+      ${adm ? `<div class="card"><h3 style="margin-top:0;color:#b42318">Eliminar postulación</h3><p class="hint">Requiere el código único de las autoridades C1 (Fundador y Presidente del Consejo de Administración). Es irreversible.</p><input id="dc" type="password" placeholder="Código de autorización"><div class="row"><button class="btn r" onclick="del()">Verificar código</button></div><div id="dm"></div></div>` : ""}`;
+  };
+
+  render = function (keep) {
+    renderOrig(keep);
+    const nav = $("nav");
+    if (nav && nav.children[1]) {
+      const a = A();
+      nav.children[1].textContent = (a && a.res === "ap") ? "Mi perfil" : "Seguir mi postulación";
+    }
+    if (V.tab === "form" && !cloudUser && $("app")) {
+      const card = $("app").querySelector(".card");
+      if (card && V.step === 4 && !card.querySelector(".cloud-note")) {
+        const note = document.createElement("div");
+        note.className = "ok-b cloud-note";
+        note.style.marginTop = "12px";
+        note.textContent = "Al hacer clic en «ENVIAR MI POSTULACIÓN», se te pedirá ingresar con tu cuenta de Google para guardar tu postulación en la nube y acceder desde cualquier dispositivo.";
+        const row = card.querySelector(".row");
+        if (row) card.insertBefore(note, row);
+      }
+    }
+    if (V.tab === "form" && V.step === 2 && $("app")) {
+      $("app").innerHTML = $("app").innerHTML.replace(
+        "Queda guardado en este dispositivo para que RR. HH. lo revise.",
+        "Se guarda en la nube para que RR. HH. lo revise desde cualquier dispositivo."
+      );
+    }
+    syncSubscriptions();
+    checkNotify();
+  };
+
+  const attachCloud = () => {
+    cloud = window.SapevCloud;
+    if (!cloud) return;
+    cloud.onAuthChange((st) => {
+      cloudReady = st.authReady;
+      cloudUser = st.user;
+      cloudRole = st.role || { isAdmin: false, isStaff: false, staffCup: "", email: "", uid: "" };
+      syncSubscriptions();
+      render(true);
+    });
+  };
+
+  if (window.SapevCloud) attachCloud();
+  else window.addEventListener("sapev:cloud-ready", attachCloud, { once: true });
+
+  render(true);
+})();
 </script>
 </body></html>

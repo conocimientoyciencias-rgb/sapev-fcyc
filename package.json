@@ -6,10 +6,14 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node --check server.js && node --check sapev-client.js",
-    "lint": "node --check server.js && node --check sapev-client.js"
+    "build": "node --check server.js && node --check sapev-firebase.js && node --check sapev-client.js",
+    "lint": "node --check server.js && node --check sapev-firebase.js && node --check sapev-client.js"
   },
   "dependencies": {
     "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.17.0"
   }
 }

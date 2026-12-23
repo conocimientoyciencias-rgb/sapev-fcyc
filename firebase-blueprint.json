@@ -1,0 +1,228 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized C1 administrator allowed to manage HR staff, approve/reject applications, and delete records.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "label": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "label", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "HR team member authorized by C1 Admin to review applications, chat internally, and upload certifications.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "cup": { "type": "string", "maxLength": 200 },
+        "code": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "addedByCup": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "cup", "code", "active", "addedByUid", "addedByCup", "createdAt", "updatedAt"]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Volunteer application record synced across devices.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40, "pattern": "^SAPEV-[0-9]{4,10}$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "f": { "type": "object" },
+        "at": { "type": "number" },
+        "res": { "type": "string", "enum": ["", "ap", "re"] },
+        "et": { "type": "array" },
+        "cat": { "type": "string", "maxLength": 10 },
+        "cup": { "type": "string", "maxLength": 60 },
+        "cargos": { "type": "string", "maxLength": 2000 },
+        "rot": { "type": "string", "maxLength": 40 },
+        "qrUrl": { "type": "string", "maxLength": 500 },
+        "qrImg": { "type": "string", "maxLength": 160000 },
+        "cred": { "type": "boolean" },
+        "credAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "ownerEmail", "f", "at", "res", "et", "cat", "cup", "cargos", "rot", "qrUrl", "qrImg", "cred", "credAt", "createdAt", "updatedAt"]
+    },
+    "ApplicationMessage": {
+      "title": "ApplicationMessage",
+      "description": "Message exchanged between applicant/volunteer and HR team.",
+      "type": "object",
+      "properties": {
+        "w": { "type": "string", "enum": ["u", "t"] },
+        "t": { "type": "string", "maxLength": 2000 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderLabel": { "type": "string", "maxLength": 160 },
+        "at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["w", "t", "senderUid", "senderLabel", "at", "createdAt"]
+    },
+    "ApplicationHistory": {
+      "title": "ApplicationHistory",
+      "description": "Public timeline entry visible to both applicant and HR.",
+      "type": "object",
+      "properties": {
+        "t": { "type": "string", "maxLength": 500 },
+        "at": { "type": "number" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["t", "at", "actorUid", "createdAt"]
+    },
+    "ApplicationSanction": {
+      "title": "ApplicationSanction",
+      "description": "Sanction notice sent by HR to an approved volunteer.",
+      "type": "object",
+      "properties": {
+        "t": { "type": "string", "maxLength": 2000 },
+        "at": { "type": "number" },
+        "u": { "type": "string", "maxLength": 200 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["t", "at", "u", "actorUid", "createdAt"]
+    },
+    "ApplicationCertification": {
+      "title": "ApplicationCertification",
+      "description": "Certification notice and optional attached file reference sent by HR.",
+      "type": "object",
+      "properties": {
+        "t": { "type": "string", "maxLength": 2000 },
+        "at": { "type": "number" },
+        "u": { "type": "string", "maxLength": 200 },
+        "name": { "type": "string", "maxLength": 240 },
+        "type": { "type": "string", "maxLength": 120 },
+        "fileId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["t", "at", "u", "name", "type", "fileId", "actorUid", "createdAt"]
+    },
+    "ApplicationInternalNote": {
+      "title": "ApplicationInternalNote",
+      "description": "Confidential internal HR note, strictly inaccessible to applicants and volunteers.",
+      "type": "object",
+      "properties": {
+        "t": { "type": "string", "maxLength": 2000 },
+        "at": { "type": "number" },
+        "u": { "type": "string", "maxLength": 200 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["t", "at", "u", "actorUid", "createdAt"]
+    },
+    "ApplicationFile": {
+      "title": "ApplicationFile",
+      "description": "Metadata for an uploaded file stored in chunk subcollection documents.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 240 },
+        "type": { "type": "string", "maxLength": 120 },
+        "size": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "type", "size", "chunkCount", "uploadedByUid", "createdAt"]
+    },
+    "ApplicationFileChunk": {
+      "title": "ApplicationFileChunk",
+      "description": "Single base64 chunk of an uploaded file (<= 600,000 chars).",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string", "maxLength": 650000 },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data", "uploadedByUid", "createdAt"]
+    },
+    "RhChatMessage": {
+      "title": "RhChatMessage",
+      "description": "Internal HR team chat message.",
+      "type": "object",
+      "properties": {
+        "u": { "type": "string", "maxLength": 200 },
+        "t": { "type": "string", "maxLength": 2000 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["u", "t", "senderUid", "at", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable HR action audit entry.",
+      "type": "object",
+      "properties": {
+        "at": { "type": "number" },
+        "u": { "type": "string", "maxLength": 200 },
+        "code": { "type": "string", "maxLength": 40 },
+        "t": { "type": "string", "maxLength": 1000 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["at", "u", "code", "t", "actorUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "C1 administrators allowed full system access."
+    },
+    "/staff_emails/{emailId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "HR staff allowlist keyed by lowercase verified email."
+    },
+    "/applications/{appId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Volunteer applications keyed by code (SAPEV-XXXXXX)."
+    },
+    "/applications/{appId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ApplicationMessage" },
+      "description": "Messages between applicant/volunteer and HR."
+    },
+    "/applications/{appId}/history/{histId}": {
+      "schema": { "$ref": "#/entities/ApplicationHistory" },
+      "description": "Application status and activity timeline."
+    },
+    "/applications/{appId}/sanctions/{sanId}": {
+      "schema": { "$ref": "#/entities/ApplicationSanction" },
+      "description": "Sanctions issued to the volunteer."
+    },
+    "/applications/{appId}/certifications/{certId}": {
+      "schema": { "$ref": "#/entities/ApplicationCertification" },
+      "description": "Certifications issued to the volunteer."
+    },
+    "/applications/{appId}/internal_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/ApplicationInternalNote" },
+      "description": "Private HR internal notes strictly hidden from applicants."
+    },
+    "/applications/{appId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/ApplicationFile" },
+      "description": "Uploaded file metadata."
+    },
+    "/applications/{appId}/files/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ApplicationFileChunk" },
+      "description": "Uploaded base64 file chunks."
+    },
+    "/rh_chat/{msgId}": {
+      "schema": { "$ref": "#/entities/RhChatMessage" },
+      "description": "Internal HR team chat."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable HR audit log."
+    }
+  }
+}
