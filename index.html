@@ -208,7 +208,7 @@ render();
 })();
 </script>
 <script>render(true);</script>
-<script type="module" src="./sapev-firebase.js"></script>
+<script type="module" src="./sapev-firebase.js?v=2" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -1048,10 +1048,11 @@ render();
 
   let connectTimer = setTimeout(() => {
     if (!cloudReady && !cloudError) {
-      cloudError = "No se pudo conectar con la nube. Verificá que los archivos sapev-firebase.js y firebase-applet-config.json estén publicados junto a index.html y que tengas conexión a internet.";
+      const stage = window.__sapevStage || "inicio";
+      cloudError = `No se pudo conectar con la nube (etapa: ${stage}). Verificá tu conexión a internet o probá recargar la página.`;
       render(true);
     }
-  }, 8000);
+  }, 15000);
 
   const onCloudError = (ev) => {
     clearTimeout(connectTimer);
@@ -1060,6 +1061,20 @@ render();
       render(true);
     }
   };
+
+  window.addEventListener("error", (ev) => {
+    if (!cloudReady && !cloudError && ev && ev.message) {
+      cloudError = "Error al iniciar la nube: " + ev.message;
+      render(true);
+    }
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    if (!cloudReady && !cloudError && ev && ev.reason) {
+      const msg = ev.reason instanceof Error ? ev.reason.message : String(ev.reason);
+      cloudError = "Error al iniciar la nube: " + msg;
+      render(true);
+    }
+  });
 
   const attachCloud = () => {
     cloud = window.SapevCloud;

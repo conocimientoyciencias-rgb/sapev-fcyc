@@ -37,6 +37,7 @@ const OperationType = {
   WRITE: "write",
 };
 
+window.__sapevStage = "loading-config";
 let cfg;
 try {
   const cfgUrl = new URL("./firebase-applet-config.json", import.meta.url);
@@ -52,11 +53,20 @@ try {
   throw err;
 }
 
-const app = getApps().length ? getApp() : initializeApp(cfg);
-const db = getFirestore(app, cfg.firestoreDatabaseId);
-const auth = getAuth(app);
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
+window.__sapevStage = "init-firebase";
+let app, db, auth, googleProvider;
+try {
+  app = getApps().length ? getApp() : initializeApp(cfg);
+  db = getFirestore(app, cfg.firestoreDatabaseId);
+  auth = getAuth(app);
+  googleProvider = new GoogleAuthProvider();
+  googleProvider.setCustomParameters({ prompt: "select_account" });
+} catch (err) {
+  const msg = "Error al inicializar Firebase: " + (err instanceof Error ? err.message : String(err));
+  window.SapevCloudError = msg;
+  window.dispatchEvent(new CustomEvent("sapev:cloud-error", { detail: msg }));
+  throw err;
+}
 
 function handleFirestoreError(error, operationType, path) {
   const user = auth.currentUser;
@@ -316,13 +326,40 @@ function notifyAuth() {
   }
 }
 
+window.__sapevStage = "waiting-auth";
+const authFallbackTimer = setTimeout(() => {
+  if (!state.authReady) {
+    state.authReady = true;
+    window.__sapevStage = "ready-fallback";
+    resolveReady(state);
+    notifyAuth();
+  }
+}, 4000);
+
+const withTimeout = (promise, ms, fallback) =>
+  Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(fallback), ms))]);
+
 onAuthStateChanged(auth, async (user) => {
+  clearTimeout(authFallbackTimer);
   clearList(activeUnsubs);
   clearList(detailUnsubs);
   clearList(rhUnsubs);
   state.user = user;
-  state.role = await resolveUserRole(user);
+  window.__sapevStage = "resolving-role";
+  const defaultRole = {
+    isAdmin: Boolean(user && user.emailVerified && user.email && user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL),
+    isStaff: Boolean(user && user.emailVerified && user.email && user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL),
+    staffCup: user && user.email && user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL ? "C1-ADMIN" : "",
+    email: user?.email?.toLowerCase() || "",
+    uid: user?.uid || "",
+  };
+  try {
+    state.role = await withTimeout(resolveUserRole(user), 4000, defaultRole);
+  } catch (_e) {
+    state.role = defaultRole;
+  }
   state.authReady = true;
+  window.__sapevStage = "ready";
   resolveReady(state);
   notifyAuth();
 });
