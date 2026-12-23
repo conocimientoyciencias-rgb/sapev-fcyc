@@ -42,9 +42,6 @@ export const SapevAPI = {
     });
     return res.json();
   },
-export const SapevAPI = {
-  // ...tus métodos existentes (verifyToken, getStatus, listApplicants, apply, updateStatus, sendMessage, _post)...
-
   async login({ role, identifier, secret }) {
     return this._post({ action: "login", role, identifier, secret });
   },
