@@ -42,6 +42,30 @@ export const SapevAPI = {
     });
     return res.json();
   },
+export const SapevAPI = {
+  // ...tus métodos existentes (verifyToken, getStatus, listApplicants, apply, updateStatus, sendMessage, _post)...
+
+  async login({ role, identifier, secret }) {
+    return this._post({ action: "login", role, identifier, secret });
+  },
+
+  async getApplicantSession(codeOrEmail) {
+    const q = encodeURIComponent(codeOrEmail);
+    const res = await fetch(`${SAPEV_API_URL}?action=applicant_session&q=${q}`, { redirect: "follow" });
+    return res.json();
+  },
+
+  async getVolunteerSession(token) {
+    const t = encodeURIComponent(token);
+    const res = await fetch(`${SAPEV_API_URL}?action=volunteer_session&token=${t}`, { redirect: "follow" });
+    return res.json();
+  },
+
+  async listRrhhMembers(pin) {
+    const p = encodeURIComponent(pin);
+    const res = await fetch(`${SAPEV_API_URL}?action=rrhh_members&pin=${p}`, { redirect: "follow" });
+    return res.json();
+  },
 };
 
 export function fileToBase64(file) {
