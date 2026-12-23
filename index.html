@@ -220,4 +220,29 @@ render();
   window.fileToBase64 = fileToBase64;
   window.dispatchEvent(new Event("sapev:ready"));
 </script>
+ async function syncRrhhPanel({ pin, renderAll, localKey, fallbackItems = [] }) {
+  const api = window.SapevAPI;
+  const listFn =
+    api?.listPostulaciones ||
+    api?.getPostulaciones ||
+    api?.fetchApplications ||
+    api?.listApplications;
+
+  if (typeof listFn === "function") {
+    try {
+      const remote = await listFn.call(api, { pin });
+      const items = Array.isArray(remote) ? remote : (remote?.items || remote?.data || []);
+      if (localKey) localStorage.setItem(localKey, JSON.stringify(items));
+      renderAll(items, { source: "remote" });
+      return items;
+    } catch (err) {
+      console.warn("Fallo sync remoto RR. HH., usando respaldo local:", err);
+    }
+  }
+
+  const cached = localKey ? JSON.parse(localStorage.getItem(localKey) || "null") : null;
+  const items = Array.isArray(cached) ? cached : fallbackItems;
+  renderAll(items, { source: "local" });
+  return items;
+}
 </body></html>
