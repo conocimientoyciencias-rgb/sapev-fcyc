@@ -338,7 +338,7 @@ async function renderCredCanvas(c){
     ctx.drawImage(lgIm,W*0.02,H-W*0.015-lgH,lgW,lgH);
   }
   // Birth country circular flag (.fl) between logo and QR
-  const flUrl=_flagDataUrl(_credFlagCode(a));
+  const liveFlagEl=($("e9")&&V.tab==="rh"&&V.sel===c)?$("e9").value:null;const flUrl=_flagDataUrl(liveFlagEl!==null?_credFlagCode({...a,f:{...(a.f||{}),credFlag:liveFlagEl}}):_credFlagCode(a));
   if(flUrl){
     const flIm=await _loadCredImg(flUrl);
     if(flIm){
@@ -412,14 +412,14 @@ async function dlCred(c){
   try{
     const cv=await renderCredCanvas(c);
     await new Promise((res,rej)=>cv.toBlob(b=>{if(!b)return rej(new Error("No se pudo generar la imagen."));_triggerDownload(b,"credencial-"+c+".png");res()},"image/png"));
-  }catch(e){V.err="No se pudo descargar la credencial en PNG.";render(true)}
+  }catch(e){V.err="No se pudo descargar la credencial en PNG.";if(typeof showToast==="function")showToast(V.err,"err");else render(true)}
 }
 async function dlCredPdf(c){
   try{
     const cv=await renderCredCanvas(c);
     const pdfBlob=_canvasToA6PdfBlob(cv);
     _triggerDownload(pdfBlob,"credencial-"+c+"-A6.pdf");
-  }catch(e){V.err="No se pudo descargar la credencial en PDF (A6).";render(true)}
+  }catch(e){V.err="No se pudo descargar la credencial en PDF (A6).";if(typeof showToast==="function")showToast(V.err,"err");else render(true)}
 }
 const AMERICA_FLAGS=[
 ["AG","Antigua y Barbuda"],["AR","Argentina"],["BS","Bahamas"],["BB","Barbados"],["BZ","Belice"],["BO","Bolivia"],
@@ -475,13 +475,13 @@ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"${preserve?"
 function _flagDataUrl(cc){const s=_flagSvg(cc,false);if(!s)return"";try{return"data:image/svg+xml;base64,"+btoa(unescape(encodeURIComponent(s)))}catch(_e){return"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(s)}}
 function _credFlagCode(a){const f=(a&&a.f)||{},ov=String(f.credFlag||"").toUpperCase();if(ov==="NONE")return"";if(ov&&_AMERICA_MAP[ov])return ov;const nc=String(f.nc||"").toUpperCase();if(nc&&_AMERICA_MAP[nc])return nc;return""}
 function _flagOpts(a){const f=(a&&a.f)||{},cur=String(f.credFlag||"").toUpperCase(),nc=String(f.nc||"").toUpperCase(),autoLbl=_AMERICA_MAP[nc]?"Automática ("+_AMERICA_MAP[nc]+")":"Automática (según nacimiento)";return `<option value=""${!cur?" selected":""}>${esc(autoLbl)}</option><option value="NONE"${cur==="NONE"?" selected":""}>Sin bandera</option>`+AMERICA_FLAGS.map(([k,n])=>`<option value="${k}"${cur===k?" selected":""}>${esc(n)}</option>`).join("")}
-function previewCredFlag(code,val){const cr=$("cr_"+code);if(!cr)return;const a=DB.apps.find(x=>x.code===code);const resolved=val==="NONE"?"":(val&&_AMERICA_MAP[val]?val:((a&&a.f&&_AMERICA_MAP[String(a.f.nc||"").toUpperCase()])?String(a.f.nc).toUpperCase():""));let box=cr.querySelector(".fl");if(!resolved){if(box)box.remove();return}const svg=_flagSvg(resolved,true);if(!box){box=document.createElement("div");box.className="fl";const qr=cr.querySelector(".qr");if(qr)cr.insertBefore(box,qr);else cr.appendChild(box)}box.innerHTML=svg}
-function credCard0(a){const f=a.f,n=a.cat||1,ls=(a.cargos||"").split("\n").map(x=>x.trim()).filter(Boolean);return `<div class="crw"><div class="cr" id="cr_${a.code}">${BG}<div class="hd" style="background:${CAT[n]}"><span>C${n}${n!=1&&a.cup?" - C.U.P. N° "+esc(a.cup):""}</span>${WHEEL}</div><div class="ph">${f.foto?`<img src="${f.foto}">`:""}</div><div class="nm"><b>${esc(f.nom)}</b><i>${esc(f.ape)}</i></div><div class="tx">Edad: <b>${age(f.fn)} años</b><br>${esc(a.rot||(f.pu=="as"?"Graduado/a":"Estudiante"))}: <b>${esc(f.carrera||f.titulo||f.colegio||"")}</b><br>Cargos:<ul>${(ls.length?ls:[PUESTOS[f.pu].n]).map(l=>`<li>${esc(l)}</li>`).join("")}</ul></div><img class="lg" src="${HC}" alt="">${_credFlagCode(a)?`<div class="fl">${_flagSvg(_credFlagCode(a),true)}</div>`:""}<div class="qr" id="qr_${a.code}">${a.qrImg?`<img src="${a.qrImg}">`:""}</div></div></div>`}
+function previewCredFlag(code,val){const v=String(val||"").toUpperCase();const cr=$("cr_"+code);if(!cr)return;const a=DB.apps.find(x=>x.code===code);const resolved=v==="NONE"?"":(v&&_AMERICA_MAP[v]?v:((a&&a.f&&_AMERICA_MAP[String(a.f.nc||"").toUpperCase()])?String(a.f.nc).toUpperCase():""));let box=cr.querySelector(".fl");if(!resolved){if(box)box.remove();return}const svg=_flagSvg(resolved,true);if(!box){box=document.createElement("div");box.className="fl";const qr=cr.querySelector(".qr");if(qr)cr.insertBefore(box,qr);else cr.appendChild(box)}box.innerHTML=svg}
+function credCard0(a){const f=a.f||{},n=a.cat||1,ls=(a.cargos||"").split("\n").map(x=>x.trim()).filter(Boolean),safeFoto=(typeof f.foto==="string"&&/^data:image\//i.test(f.foto))?f.foto:"",safeQr=(typeof a.qrImg==="string"&&/^data:image\//i.test(a.qrImg))?a.qrImg:"",defCargo=PUESTOS[f.pu]?[PUESTOS[f.pu].n]:[],cid=esc(a.code||"");return `<div class="crw"><div class="cr" id="cr_${cid}">${BG}<div class="hd" style="background:${CAT[n]||CAT[1]}"><span>C${n}${n!=1&&a.cup?" - C.U.P. N° "+esc(a.cup):""}</span>${WHEEL}</div><div class="ph">${safeFoto?`<img src="${safeFoto}">`:""}</div><div class="nm"><b>${esc(f.nom||"")}</b><i>${esc(f.ape||"")}</i></div><div class="tx">Edad: <b>${age(f.fn)} años</b><br>${esc(a.rot||(f.pu=="as"?"Graduado/a":"Estudiante"))}: <b>${esc(f.carrera||f.titulo||f.colegio||"")}</b><br>Cargos:<ul>${(ls.length?ls:defCargo).map(l=>`<li>${esc(l)}</li>`).join("")}</ul></div><img class="lg" src="${HC}" alt="">${_credFlagCode(a)?`<div class="fl">${_flagSvg(_credFlagCode(a),true)}</div>`:""}<div class="qr" id="qr_${cid}">${safeQr?`<img src="${safeQr}">`:""}</div></div></div>`}
 function seg(){const a=A();const lookup=`<div class="card"><label>Código de postulación</label><div style="display:flex;gap:8px"><input id="cd" placeholder="SAPEV-123456" value="${esc(V.code||"")}"><button class="btn" onclick="V.code=$('cd').value.trim().toUpperCase();V.ed=false;render()">Ver</button></div></div>`;
 if(!a)return `<h2>Seguir mi postulación / Mi perfil</h2>${lookup}<p class="hint">${V.code?"No encontramos ese código en este dispositivo.":""}</p>`;
 if(V.ed&&a.res=="ap")return editView(a);
 const f=a.f,m=a.res=="ap"?"¡Tu postulación fue aprobada! Podés editar tus datos y, cuando RR. HH. la genere, ver tu credencial.":a.res=="re"?"Tu postulación no fue aprobada. Mirá el motivo en los mensajes.":a.et[0]!="SI"?"Recursos Humanos está revisando tu formulario.":a.et[1]!="SI"?"Pronto vamos a coordinar tu entrevista por acá y por WhatsApp.":a.et[2]!="SI"?"Falta el Acuerdo de Personal Voluntario: leelo y esperá la confirmación.":"Completaste las tres etapas. Esperá el resultado final de RR. HH.";
-return `${lookup}<div class="hero"><h2 style="margin:0">Hola, ${esc(f.nom.split(" ")[0])}</h2><div>${PUESTOS[f.pu].n} · Código <b>${a.code}</b> · Enviada el ${fmt(a.at)}</div><div class="m">${m}</div></div>
+return `${lookup}<div class="hero"><h2 style="margin:0">Hola, ${esc(f.nom.split(" ")[0])}</h2><div>${PUESTOS[f.pu]?esc(PUESTOS[f.pu].n):"Postulación"} · Código <b>${esc(a.code)}</b> · Enviada el ${fmt(a.at)}</div><div class="m">${m}</div></div>
 <div class="card"><h3 style="margin-top:0">Etapas de tu postulación</h3>${etapas(a)}<p>Resultado final: <span class="pill">${a.res=="ap"?"✓ Aprobada":a.res=="re"?"✗ No aprobada":"⏳ Pendiente"}</span></p><div class="ok-b"><b>¡Gracias por la paciencia!</b> Acá se coordinará la entrevista y se comunicará todo sobre tu postulación.</div></div>
 ${a.cred?`<div class="card"><h3 style="margin-top:0">Mi credencial</h3>${credCard(a)}</div>`:""}
 <div class="card"><h3 style="margin-top:0">Mensajes con el equipo</h3>${a.msgs.map(x=>`<div class="msg ${x.w}">${esc(x.t)}</div>`).join("")||'<p class="hint">Todavía no hay mensajes.</p>'}<div style="display:flex;gap:8px;margin-top:8px"><input id="mm" placeholder="Escribí a Recursos Humanos..."><button class="btn v" onclick="sendMsg('u')">Enviar</button></div></div>

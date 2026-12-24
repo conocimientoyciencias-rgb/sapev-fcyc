@@ -524,6 +524,7 @@ service cloud.firestore {
                 incoming().f.doc == existing().f.doc &&
                 incoming().f.fn == existing().f.fn &&
                 incoming().f.pu == existing().f.pu &&
+                incoming().f.get('credFlag', '') == existing().f.get('credFlag', '') &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['f', 'updatedAt'])
               )
             )
