@@ -32,6 +32,23 @@ app.get("/sapev-geo.js", (_req, res) => {
   res.sendFile(path.join(__dirname, "sapev-geo.js"));
 });
 
+app.get("/manifest.webmanifest", (_req, res) => {
+  res.type("application/manifest+json").setHeader("Cache-Control", "public, max-age=3600");
+  res.sendFile(path.join(__dirname, "manifest.webmanifest"));
+});
+
+app.get("/sw.js", (_req, res) => {
+  res.type("application/javascript").setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  res.sendFile(path.join(__dirname, "sw.js"));
+});
+
+for (const iconFile of ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]) {
+  app.get(`/${iconFile}`, (_req, res) => {
+    res.type("image/png").setHeader("Cache-Control", "public, max-age=604800");
+    res.sendFile(path.join(__dirname, iconFile));
+  });
+}
+
 app.get(["/", "/index.html"], (_req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));
 });

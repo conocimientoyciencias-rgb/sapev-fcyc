@@ -1973,7 +1973,7 @@ export const SapevCloud = {
         if (note && note.t) await this.addInternalNote(a.code, note.t, note.u || "C1-ADMIN");
       }
       if (typeof localFilesReader === "function") {
-        for (const k of ["fdoc", "fresp", "fcv"]) {
+        for (const k of ["fdoc", "fdoc2", "fresp", "fcv"]) {
           try {
             const blob = await localFilesReader(`${a.code}|${k}`);
             if (blob) {
