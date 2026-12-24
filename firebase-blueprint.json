@@ -1,5 +1,16 @@
 {
   "entities": {
+    "ConvocatoriaSettings": {
+      "title": "ConvocatoriaSettings",
+      "description": "Public singleton controlling whether new volunteer applications are currently open or closed, managed exclusively by C1 Admin.",
+      "type": "object",
+      "properties": {
+        "applicationsOpen": { "type": "boolean" },
+        "closedMessage": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["applicationsOpen", "closedMessage", "updatedAt"]
+    },
     "AdminLock": {
       "title": "AdminLock",
       "description": "Immutable singleton lock ensuring only one initial C1 administrator bootstrap can ever occur.",
@@ -188,6 +199,10 @@
     }
   },
   "firestore": {
+    "/config/convocatoria": {
+      "schema": { "$ref": "#/entities/ConvocatoriaSettings" },
+      "description": "Singleton setting controlling whether new applications are open or closed."
+    },
     "/config/admin_lock": {
       "schema": { "$ref": "#/entities/AdminLock" },
       "description": "Singleton immutable lock claiming the first C1 administrator UID."

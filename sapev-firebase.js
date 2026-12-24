@@ -320,10 +320,13 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: m[1] || "application/octet-stream" });
 }
 
+const DEFAULT_CLOSED_MESSAGE = "Muchas gracias por tu interés en formar parte de nuestro equipo. En este momento las postulaciones se encuentran cerradas. Te invitamos a estar atento/a a nuestras redes sociales para enterarte de las próximas convocatorias.";
+
 let state = {
   authReady: false,
   user: null,
   role: { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false },
+  convocatoria: { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE },
 };
 
 let activeUnsubs = [];
@@ -479,6 +482,8 @@ export const SapevCloud = {
   getUser: () => state.user,
   getRole: () => state.role,
   isReady: () => state.authReady,
+  getConvocatoria: () => state.convocatoria,
+  defaultClosedMessage: DEFAULT_CLOSED_MESSAGE,
   friendlyAuthError,
   sha256Hex,
 
@@ -488,6 +493,49 @@ export const SapevCloud = {
     return () => {
       authCallbacks = authCallbacks.filter((x) => x !== cb);
     };
+  },
+
+  subscribeConvocatoria(onUpdate) {
+    return onSnapshot(
+      doc(db, "config", "convocatoria"),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data() || {};
+          state.convocatoria = {
+            applicationsOpen: d.applicationsOpen !== false,
+            closedMessage: typeof d.closedMessage === "string" && d.closedMessage.trim()
+              ? d.closedMessage.trim()
+              : DEFAULT_CLOSED_MESSAGE,
+          };
+        } else {
+          state.convocatoria = {
+            applicationsOpen: true,
+            closedMessage: DEFAULT_CLOSED_MESSAGE,
+          };
+        }
+        if (onUpdate) onUpdate(state.convocatoria);
+      },
+      () => {
+        if (onUpdate) onUpdate(state.convocatoria);
+      }
+    );
+  },
+
+  async setConvocatoria(applicationsOpen, closedMessageRaw) {
+    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede abrir o cerrar las postulaciones.");
+    const msg = clip(String(closedMessageRaw || DEFAULT_CLOSED_MESSAGE).trim() || DEFAULT_CLOSED_MESSAGE, 1000);
+    const path = "config/convocatoria";
+    try {
+      await setDoc(doc(db, "config", "convocatoria"), {
+        applicationsOpen: Boolean(applicationsOpen),
+        closedMessage: msg,
+        updatedAt: serverTimestamp(),
+      });
+      state.convocatoria = { applicationsOpen: Boolean(applicationsOpen), closedMessage: msg };
+      return state.convocatoria;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
   },
 
   async signInWithClave(claveRaw) {
@@ -874,6 +922,9 @@ export const SapevCloud = {
     const user = auth.currentUser;
     if (!user || !user.email) {
       throw new Error("Creá tu cuenta o iniciá sesión antes de enviar tu postulación.");
+    }
+    if (!state.role.isAdmin && state.convocatoria && state.convocatoria.applicationsOpen === false) {
+      throw new Error(state.convocatoria.closedMessage || DEFAULT_CLOSED_MESSAGE);
     }
     const path = `applications/${appObj.code}`;
     const payload = toAppPayload(appObj, user.uid, user.email.toLowerCase(), true);

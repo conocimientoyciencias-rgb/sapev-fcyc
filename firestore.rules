@@ -63,6 +63,19 @@ service cloud.firestore {
     }
 
     // ---- Validation Blueprints ----
+    function isConvocatoriaOpen() {
+      return !exists(/databases/$(database)/documents/config/convocatoria) ||
+        get(/databases/$(database)/documents/config/convocatoria).data.applicationsOpen == true;
+    }
+
+    function isValidConvocatoria(data) {
+      return data.keys().hasAll(['applicationsOpen', 'closedMessage', 'updatedAt']) &&
+        data.keys().hasOnly(['applicationsOpen', 'closedMessage', 'updatedAt']) &&
+        data.applicationsOpen is bool &&
+        isStrLen(data.closedMessage, 1000) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidAdminLock(data) {
       return data.keys().hasAll(['ownerUid', 'createdAt']) &&
         data.keys().hasOnly(['ownerUid', 'createdAt']) &&
@@ -233,6 +246,15 @@ service cloud.firestore {
     }
 
     // ---- Collections ----
+    match /config/convocatoria {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+        isValidConvocatoria(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /config/admin_lock {
       allow get: if isSignedIn();
       allow list: if false;
@@ -294,8 +316,9 @@ service cloud.firestore {
         incoming().code == appId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          // Standard applicant creation (cannot self-approve or assign credential)
+          // Standard applicant creation (cannot self-approve, assign credential, or submit while closed)
           (
+            isConvocatoriaOpen() &&
             incoming().ownerUid == request.auth.uid &&
             request.auth.token.email is string &&
             incoming().ownerEmail == request.auth.token.email.lower() &&

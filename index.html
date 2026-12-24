@@ -380,7 +380,7 @@ render();
 })();
 </script>
 <script>render(true);</script>
-<script type="module" src="./sapev-firebase.js?v=5" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=6" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -416,6 +416,11 @@ render();
   let staffDraftKey = "";
   let staffDraftCode = "";
   let delConfirmKey = "";
+  const DEFAULT_CLOSED_MSG = "Muchas gracias por tu interés en formar parte de nuestro equipo. En este momento las postulaciones se encuentran cerradas. Te invitamos a estar atento/a a nuestras redes sociales para enterarte de las próximas convocatorias.";
+  let convocatoria = { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MSG };
+  let convLoaded = false;
+  let convMsgDraft = "";
+  let convMsgDirty = false;
 
   const isTyping = () => {
     const el = document.activeElement;
@@ -957,6 +962,10 @@ render();
 
   send = async function () {
     if (!cloud) { V.err = "Conectando con la nube... intentá en unos segundos."; return render(true); }
+    if (!convocatoria.applicationsOpen) {
+      V.err = convocatoria.closedMessage || DEFAULT_CLOSED_MSG;
+      return render(true);
+    }
     if (cloudUser && (cloudRole.isStaff || cloudRole.isInternal)) {
       V.err = "Estás conectado con una sesión de RR. HH. / Administrador C1. Cerrá sesión antes de enviar una postulación como voluntario.";
       return render(true);
@@ -1352,6 +1361,69 @@ render();
       <div class="card"><h3 style="margin-top:0">Lo que nos enviaste</h3>${a.res === "ap" ? `<button class="btn v" onclick="V.ed=true;V.err='';render()">Editar mis datos</button>` : '<p class="hint">🔒 Podés verlo cuando quieras. Vas a poder editarlo una vez que tu postulación sea aprobada.</p>'}<div class="g">${summary(f)}</div></div>`;
   };
 
+  const convocatoriaPanel = () => {
+    const isOpen = convocatoria.applicationsOpen !== false;
+    const msgVal = convMsgDirty ? convMsgDraft : (convocatoria.closedMessage || DEFAULT_CLOSED_MSG);
+    return `<div class="card">
+      <h3 style="margin-top:0">Estado de convocatorias</h3>
+      <p>Estado actual: <span class="pill" style="background:${isOpen ? "#e3f6ec" : "#fde8e8"};color:${isOpen ? "#0a5a3a" : "#9b1c1c"}">${isOpen ? "✓ Recibiendo postulaciones" : "✕ Postulaciones cerradas"}</span></p>
+      <div class="row" style="justify-content:flex-start;margin-top:8px">
+        <button class="btn ${isOpen ? "v" : "l"}" onclick="setConvocatoriaOpen(1)" ${cloudBusy || isOpen ? "disabled" : ""}>Recibir Postulaciones</button>
+        <button class="btn ${!isOpen ? "r" : "l"}" onclick="setConvocatoriaOpen(0)" ${cloudBusy || !isOpen ? "disabled" : ""}>No Recibir Postulaciones</button>
+      </div>
+      <label>Mensaje visible cuando las postulaciones están cerradas</label>
+      <textarea id="conv_msg" oninput="window.__setConvMsg(this.value)">${esc(msgVal)}</textarea>
+      <div class="row"><button class="btn l" onclick="saveConvocatoriaMsg()" ${cloudBusy ? "disabled" : ""}>Guardar mensaje</button></div>
+    </div>`;
+  };
+
+  window.__setConvMsg = (v) => {
+    convMsgDraft = v;
+    convMsgDirty = true;
+  };
+
+  window.setConvocatoriaOpen = async (open) => {
+    if (!cloud || !cloudRole.isAdmin) return;
+    const msg = (convMsgDirty ? convMsgDraft : ($("conv_msg")?.value || convocatoria.closedMessage || DEFAULT_CLOSED_MSG)).trim() || DEFAULT_CLOSED_MSG;
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      await cloud.setConvocatoria(Boolean(open), msg);
+      convMsgDirty = false;
+      convMsgDraft = msg;
+      await cloud.addAuditLog(V.who.cup, "-", open ? "Abrió la recepción de postulaciones" : "Cerró la recepción de postulaciones");
+      cloudMsg = open ? "Postulaciones abiertas: el formulario «Postularme» ya está activo en todos los dispositivos." : "Postulaciones cerradas: se muestra el aviso en «Postularme» en todos los dispositivos.";
+    } catch (e) {
+      V.err = e instanceof Error ? e.message : "No se pudo actualizar el estado de las convocatorias.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  window.saveConvocatoriaMsg = async () => {
+    if (!cloud || !cloudRole.isAdmin) return;
+    const msg = ($("conv_msg")?.value || convMsgDraft || "").trim() || DEFAULT_CLOSED_MSG;
+    cloudBusy = true;
+    V.err = "";
+    cloudMsg = "";
+    render(true);
+    try {
+      await cloud.setConvocatoria(convocatoria.applicationsOpen !== false, msg);
+      convMsgDirty = false;
+      convMsgDraft = msg;
+      await cloud.addAuditLog(V.who.cup, "-", "Actualizó el mensaje de postulaciones cerradas");
+      cloudMsg = "Mensaje actualizado y sincronizado.";
+    } catch (e) {
+      V.err = e instanceof Error ? e.message : "No se pudo guardar el mensaje.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
   rh = function () {
     if (!cloudReady) return `<h2>Dirección de Recursos Humanos</h2>` + (cloudError ? cloudErrorCard() : `<div class="card"><p class="hint">Conectando con la nube...</p></div>`);
     if (!cloudUser) {
@@ -1365,7 +1437,7 @@ render();
     const notices = `${cloudMsg ? `<div class="ok-b">${esc(cloudMsg)}</div>` : ""}${V.err ? `<div class="err">${esc(V.err)}</div>` : ""}`;
     const a = DB.apps.find(x => x.code === V.sel);
     if (!a) {
-      return `${top}${notices}${adm ? legacyImportCard() : ""}${adm ? staffPanelCloud() : ""}
+      return `${top}${notices}${adm ? convocatoriaPanel() : ""}${adm ? legacyImportCard() : ""}${adm ? staffPanelCloud() : ""}
         <h2>Postulaciones (${DB.apps.length})</h2>
         <div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${DB.apps.map(x => `<tr><td>${esc(x.code)}</td><td>${esc((x.f.nom || "") + " " + (x.f.ape || ""))}</td><td>${PUESTOS[x.f.pu]?.n || ""}</td><td>${x.et.map(s => ETL[s][1]).join(" ")}</td><td><span class="pill">${x.res === "ap" ? "Aprobada" : x.res === "re" ? "Rechazada" : "En proceso"}</span></td><td><button class="btn" onclick="V.sel='${esc(x.code)}';V.vk=null;V.dok=false;V.err='';cloudMsg='';cancelDelC()">Abrir</button></td></tr>`).join("") || '<tr><td colspan="6">Todavía no hay postulaciones registradas.</td></tr>'}</table></div>
         ${auditPanel()}
@@ -1399,28 +1471,36 @@ render();
       const a = A();
       nav.children[1].textContent = (a && a.res === "ap") ? "Mi perfil" : "Seguir mi postulación";
     }
-    if (V.tab === "form" && V.step === 4 && $("app")) {
-      const card = $("app").querySelector(".card");
-      if (card && !card.querySelector(".cloud-auth-box")) {
-        const box = document.createElement("div");
-        box.className = "cloud-auth-box";
-        box.style.marginTop = "14px";
-        if (!cloudUser) {
-          box.innerHTML = `<div class="ok-b" style="margin-bottom:8px">Creá una contraseña para tu cuenta. Con tu correo (<b>${esc((F().mail || "").trim().toLowerCase() || "el que cargaste en el paso 1")}</b>) y esta contraseña vas a poder seguir tu postulación desde cualquier dispositivo.</div><div class="g"><div><label>Contraseña (mín. 8 caracteres)</label><input id="apw" type="password" autocomplete="new-password" value="${esc(regPw)}" oninput="window.__setRegField('pw',this.value)"></div><div><label>Repetir contraseña</label><input id="apw2" type="password" autocomplete="new-password" value="${esc(regPw2)}" oninput="window.__setRegField('pw2',this.value)"></div></div>`;
-        } else if (cloudRole.isStaff || cloudRole.isInternal) {
-          box.innerHTML = `<div class="err">Estás conectado como <b>${esc(userDisplayLabel())}</b>. Cerrá sesión antes de enviar una postulación como voluntario.</div><div class="row" style="margin-top:8px"><button class="btn l" onclick="cloudSignOut()">Cerrar sesión</button></div>`;
-        } else {
-          box.innerHTML = `<div class="ok-b">Tu postulación quedará asociada a tu cuenta <b>${esc(cloudUser.email || "")}</b>.</div>`;
+    if (V.tab === "form" && $("app")) {
+      if (!convLoaded && !cloudError) {
+        $("app").innerHTML = `<h2>Postularme</h2><div class="card"><p class="hint">Verificando si la convocatoria está abierta...</p></div>`;
+      } else if (convocatoria.applicationsOpen === false) {
+        $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">Postulaciones cerradas</h3><p style="font-size:16px;line-height:1.55">${esc(convocatoria.closedMessage || DEFAULT_CLOSED_MSG)}</p><div class="ok-b">Si ya enviaste una postulación anteriormente, podés consultarla desde la pestaña <b>«Seguir mi postulación»</b>.</div></div>`;
+      } else {
+        if (V.step === 4) {
+          const card = $("app").querySelector(".card");
+          if (card && !card.querySelector(".cloud-auth-box")) {
+            const box = document.createElement("div");
+            box.className = "cloud-auth-box";
+            box.style.marginTop = "14px";
+            if (!cloudUser) {
+              box.innerHTML = `<div class="ok-b" style="margin-bottom:8px">Creá una contraseña para tu cuenta. Con tu correo (<b>${esc((F().mail || "").trim().toLowerCase() || "el que cargaste en el paso 1")}</b>) y esta contraseña vas a poder seguir tu postulación desde cualquier dispositivo.</div><div class="g"><div><label>Contraseña (mín. 8 caracteres)</label><input id="apw" type="password" autocomplete="new-password" value="${esc(regPw)}" oninput="window.__setRegField('pw',this.value)"></div><div><label>Repetir contraseña</label><input id="apw2" type="password" autocomplete="new-password" value="${esc(regPw2)}" oninput="window.__setRegField('pw2',this.value)"></div></div>`;
+            } else if (cloudRole.isStaff || cloudRole.isInternal) {
+              box.innerHTML = `<div class="err">Estás conectado como <b>${esc(userDisplayLabel())}</b>. Cerrá sesión antes de enviar una postulación como voluntario.</div><div class="row" style="margin-top:8px"><button class="btn l" onclick="cloudSignOut()">Cerrar sesión</button></div>`;
+            } else {
+              box.innerHTML = `<div class="ok-b">Tu postulación quedará asociada a tu cuenta <b>${esc(cloudUser.email || "")}</b>.</div>`;
+            }
+            const row = card.querySelector(".row");
+            if (row) card.insertBefore(box, row);
+          }
         }
-        const row = card.querySelector(".row");
-        if (row) card.insertBefore(box, row);
+        if (V.step === 2) {
+          $("app").innerHTML = $("app").innerHTML.replace(
+            "Queda guardado en este dispositivo para que RR. HH. lo revise.",
+            "Se guarda en la nube para que RR. HH. lo revise desde cualquier dispositivo."
+          );
+        }
       }
-    }
-    if (V.tab === "form" && V.step === 2 && $("app")) {
-      $("app").innerHTML = $("app").innerHTML.replace(
-        "Queda guardado en este dispositivo para que RR. HH. lo revise.",
-        "Se guarda en la nube para que RR. HH. lo revise desde cualquier dispositivo."
-      );
     }
     syncSubscriptions();
     checkNotify();
@@ -1460,6 +1540,22 @@ render();
     cloud = window.SapevCloud;
     if (!cloud) return;
     cloudError = "";
+    setTimeout(() => {
+      if (!convLoaded) {
+        convLoaded = true;
+        render(true);
+      }
+    }, 3500);
+    if (typeof cloud.subscribeConvocatoria === "function") {
+      cloud.subscribeConvocatoria((cfgState) => {
+        convocatoria = cfgState || { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MSG };
+        if (!convMsgDirty) convMsgDraft = convocatoria.closedMessage || DEFAULT_CLOSED_MSG;
+        convLoaded = true;
+        if (!isTyping()) render(true);
+      });
+    } else {
+      convLoaded = true;
+    }
     cloud.onAuthChange((st) => {
       clearTimeout(connectTimer);
       cloudReady = st.authReady;
