@@ -184,6 +184,10 @@ function normalizeStrList(val) {
   return [];
 }
 
+function normalizeDocNumber(val) {
+  return String(val || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
 function sanitizeForm(raw) {
   const f = raw && typeof raw === "object" ? raw : {};
   const out = {};
@@ -1054,14 +1058,37 @@ export const SapevCloud = {
     }
   },
 
+  async findOwnApplicationCode() {
+    const user = applicantAuth.currentUser;
+    if (!user) return "";
+    try {
+      const snap = await getDocs(
+        query(collection(applicantDb, "applications"), where("ownerUid", "==", user.uid), limit(1))
+      );
+      if (!snap.empty) return snap.docs[0].id;
+    } catch (_e) {}
+    return "";
+  },
+
   async createApplication(appObj, pendingFilesMap = {}) {
     const user = applicantAuth.currentUser;
     if (!user || !user.email) {
       throw new Error("Creá tu cuenta o iniciá sesión antes de enviar tu postulación.");
     }
     if (state.convocatoria && state.convocatoria.applicationsOpen === false) {
-      throw new Error(state.convocatoria.closedMessage || DEFAULT_CLOSED_MESSAGE);
+      const closedErr = new Error(state.convocatoria.closedMessage || DEFAULT_CLOSED_MESSAGE);
+      closedErr.code = "sapev/closed";
+      throw closedErr;
     }
+    const existingCode = await this.findOwnApplicationCode();
+    if (existingCode) {
+      const dupErr = new Error(
+        `Ya existe una postulación registrada con tu cuenta (código ${existingCode}). No podés enviar una postulación duplicada. Podés consultarla en «Seguir mi postulación».`
+      );
+      dupErr.code = "sapev/duplicate-account";
+      throw dupErr;
+    }
+
     const path = `applications/${appObj.code}`;
     const payload = toAppPayload(appObj, user.uid, user.email.toLowerCase(), true);
     payload.res = "";
@@ -1069,9 +1096,50 @@ export const SapevCloud = {
     payload.cat = "";
     payload.cup = "";
     payload.et = ["P", "P", "P"];
+
+    const uidLockId = `uid_${user.uid}`;
+    const normDoc = normalizeDocNumber(payload.f.doc);
+    const docLockId = normDoc.length >= 5 ? `doc_${await sha256Hex(normDoc)}` : "";
+
+    const batch = writeBatch(applicantDb);
+    batch.set(doc(applicantDb, "applications", appObj.code), payload);
+    batch.set(doc(applicantDb, "application_locks", uidLockId), {
+      appCode: appObj.code,
+      ownerUid: user.uid,
+      createdAt: serverTimestamp(),
+    });
+    if (docLockId) {
+      batch.set(doc(applicantDb, "application_locks", docLockId), {
+        appCode: appObj.code,
+        ownerUid: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    }
+
     try {
-      await setDoc(doc(applicantDb, "applications", appObj.code), payload);
+      await batch.commit();
     } catch (err) {
+      const msg = String(err?.code || err?.message || "");
+      if (msg.includes("permission-denied") || msg.includes("PERMISSION_DENIED") || msg.includes("Missing or insufficient permissions")) {
+        try {
+          const convSnap = await getDoc(doc(applicantDb, "config", "convocatoria"));
+          if (convSnap.exists() && convSnap.data()?.applicationsOpen === false) {
+            const closedErr = new Error(convSnap.data()?.closedMessage || DEFAULT_CLOSED_MESSAGE);
+            closedErr.code = "sapev/closed";
+            throw closedErr;
+          }
+        } catch (convErr) {
+          if (convErr && convErr.code === "sapev/closed") throw convErr;
+        }
+        const ownCode = await this.findOwnApplicationCode();
+        const dupErr = new Error(
+          ownCode
+            ? `Ya existe una postulación registrada con tu cuenta (código ${ownCode}). No podés enviar una postulación duplicada. Podés consultarla en «Seguir mi postulación».`
+            : `No pudimos registrar la postulación porque ya existe una postulación con esta cuenta o número de documento. Si creés que es un error, escribí a ${RESET_CONTACT_EMAIL}.`
+        );
+        dupErr.code = ownCode ? "sapev/duplicate-account" : "sapev/duplicate";
+        throw dupErr;
+      }
       handleFirestoreError(err, OperationType.CREATE, path, applicantAuth);
     }
 
@@ -1105,6 +1173,11 @@ export const SapevCloud = {
     if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede eliminar postulaciones.");
     const path = `applications/${code}`;
     try {
+      const appSnap = await getDoc(doc(staffDb, "applications", code)).catch(() => null);
+      const appData = appSnap && appSnap.exists() ? appSnap.data() || {} : {};
+      const ownerUid = String(appData.ownerUid || "");
+      const normDoc = normalizeDocNumber(appData.f?.doc || "");
+
       for (const sub of ["messages", "history", "sanctions", "certifications", "internal_notes"]) {
         const snap = await getDocs(query(collection(staffDb, `${path}/${sub}`), limit(200)));
         for (const d of snap.docs) {
@@ -1120,6 +1193,19 @@ export const SapevCloud = {
         await deleteDoc(fd.ref).catch(() => {});
       }
       await deleteDoc(doc(staffDb, "applications", code));
+
+      const lockIds = [];
+      if (ownerUid) lockIds.push(`uid_${ownerUid}`);
+      if (normDoc.length >= 5) lockIds.push(`doc_${await sha256Hex(normDoc)}`);
+      for (const lockId of lockIds) {
+        try {
+          const lRef = doc(staffDb, "application_locks", lockId);
+          const lSnap = await getDoc(lRef);
+          if (lSnap.exists() && lSnap.data()?.appCode === code) {
+            await deleteDoc(lRef);
+          }
+        } catch (_e) {}
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
     }

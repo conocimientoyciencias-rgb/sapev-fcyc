@@ -83,6 +83,14 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidApplicationLock(data) {
+      return data.keys().hasAll(['appCode', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['appCode', 'ownerUid', 'createdAt']) &&
+        isStrLen(data.appCode, 40) && data.appCode.matches('^SAPEV-[0-9]{4,10}$') &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidAdmin(data) {
       return data.keys().hasAll(['uid', 'email', 'label', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'label', 'createdAt']) &&
@@ -266,6 +274,25 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /application_locks/{lockId} {
+      allow get: if isValidId(lockId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(lockId) &&
+        isValidApplicationLock(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        !exists(/databases/$(database)/documents/application_locks/$(lockId)) &&
+        !exists(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
+        ((lockId == ('uid_' + request.auth.uid)) || lockId.matches('^doc_[a-f0-9]{64}$')) &&
+        existsAfter(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
+        getAfter(/databases/$(database)/documents/applications/$(incoming().appCode)).data.ownerUid == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))) &&
+        getAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))).data.appCode == incoming().appCode;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(lockId);
+    }
+
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
       allow list: if isAdmin();
@@ -316,9 +343,13 @@ service cloud.firestore {
         incoming().code == appId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          // Standard applicant creation (cannot self-approve, assign credential, or submit while closed)
+          // Standard applicant creation (cannot self-approve, assign credential, submit while closed, or duplicate)
           (
             isConvocatoriaOpen() &&
+            !exists(/databases/$(database)/documents/applications/$(appId)) &&
+            !exists(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))) &&
+            existsAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))) &&
+            getAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))).data.appCode == appId &&
             incoming().ownerUid == request.auth.uid &&
             request.auth.token.email is string &&
             incoming().ownerEmail == request.auth.token.email.lower() &&

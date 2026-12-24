@@ -11,6 +11,17 @@
       },
       "required": ["applicationsOpen", "closedMessage", "updatedAt"]
     },
+    "ApplicationLock": {
+      "title": "ApplicationLock",
+      "description": "Atomic uniqueness lock preventing duplicate applications per Firebase Auth UID (uid_<uid>) or SHA-256 hash of normalized document number (doc_<hash>).",
+      "type": "object",
+      "properties": {
+        "appCode": { "type": "string", "maxLength": 40, "pattern": "^SAPEV-[0-9]{4,10}$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appCode", "ownerUid", "createdAt"]
+    },
     "AdminLock": {
       "title": "AdminLock",
       "description": "Immutable singleton lock ensuring only one initial C1 administrator bootstrap can ever occur.",
@@ -214,6 +225,10 @@
     "/staff_uids/{uid}": {
       "schema": { "$ref": "#/entities/StaffUidMember" },
       "description": "HR staff allowlist keyed by Firebase Auth UID."
+    },
+    "/application_locks/{lockId}": {
+      "schema": { "$ref": "#/entities/ApplicationLock" },
+      "description": "Atomic uniqueness locks keyed by uid_<uid> or doc_<sha256> to prevent duplicate applications."
     },
     "/applications/{appId}": {
       "schema": { "$ref": "#/entities/Application" },

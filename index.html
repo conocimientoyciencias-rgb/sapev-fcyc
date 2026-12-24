@@ -447,7 +447,7 @@ render();
 })();
 </script>
 <script>render(true);</script>
-<script type="module" src="./sapev-firebase.js?v=7" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=8" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -476,6 +476,7 @@ render();
   let staffMsg = "";
   let staffErr = "";
   let cloudBusy = false;
+  let sendInFlight = false;
 
   let ownListSubUid = "";
   let ownDetailSubCode = "";
@@ -1153,72 +1154,91 @@ render();
     l.click();
   };
 
+  const nextOrig = next;
+  next = function () {
+    if (V.step === 4 && (cloudBusy || sendInFlight)) return;
+    return nextOrig();
+  };
+
   send = async function () {
+    if (sendInFlight || cloudBusy) return;
     if (!cloud) { applicantErr = "Conectando con la nube... intentá en unos segundos."; V.err = applicantErr; return render(true); }
     if (!convocatoria.applicationsOpen) {
       applicantErr = convocatoria.closedMessage || DEFAULT_CLOSED_MSG;
       V.err = applicantErr;
       return render(true);
     }
-    const f = { ...F() };
-    const email = (f.mail || "").trim().toLowerCase();
-    if (!applicantUser) {
-      const pw = $("apw")?.value || regPw || "";
-      const pw2 = $("apw2")?.value || regPw2 || "";
-      regPw = pw;
-      regPw2 = pw2;
-      if (pw.length < 8) {
-        applicantErr = "Elegí una contraseña de al menos 8 caracteres para tu cuenta.";
-        V.err = applicantErr;
-        return render(true);
-      }
-      if (pw !== pw2) {
-        applicantErr = "Las contraseñas no coinciden.";
-        V.err = applicantErr;
-        return render(true);
-      }
-      cloudBusy = true;
-      applicantErr = "";
-      V.err = "";
-      applicantMsg = "";
-      render(true);
-      try {
-        await cloud.registerOrSignInApplicant(email, pw);
-      } catch (e) {
-        cloudBusy = false;
-        applicantErr = e instanceof Error ? e.message : "No se pudo crear tu cuenta.";
-        V.err = applicantErr;
-        return render(true);
-      }
+    if (applicantUser && ownApps.length > 0) {
+      const existingCode = ownApps[0].code;
+      applicantErr = `Ya enviaste una postulación con tu cuenta (código ${existingCode}). Podés consultarla en «Seguir mi postulación».`;
+      V.err = applicantErr;
+      V.code = existingCode;
+      V.tab = "seg";
+      return render(true);
     }
 
-    const code = "SAPEV-" + String(Math.floor(Math.random() * 900000 + 100000));
-    const appObj = {
-      code, f, at: Date.now(), res: "", et: ["P", "P", "P"],
-      cat: "", cup: "", cargos: "", rot: "", qrUrl: "", qrImg: "",
-      cred: false, credAt: 0, msgs: [], hist: [], san: [], cert: [], hh: [],
-    };
+    sendInFlight = true;
     cloudBusy = true;
     applicantErr = "";
     V.err = "";
     applicantMsg = "";
     render(true);
+
     try {
-      await cloud.createApplication(appObj, V.pend);
-      V.pend = {};
-      regPw = "";
-      regPw2 = "";
-      V.code = code;
-      V.me = code;
-      V.tab = "seg";
-      V.f = {};
-      V.step = 0;
-      applicantMsg = "Tu postulación se guardó en la nube. Podés consultarla desde cualquier dispositivo ingresando con tu correo y contraseña.";
-      syncSubscriptions();
-    } catch (e) {
-      applicantErr = "No se pudo enviar tu postulación a la nube. Verificá tu conexión e intentá nuevamente.";
-      V.err = applicantErr;
+      const f = { ...F() };
+      const email = (f.mail || "").trim().toLowerCase();
+      if (!applicantUser) {
+        const pw = $("apw")?.value || regPw || "";
+        const pw2 = $("apw2")?.value || regPw2 || "";
+        regPw = pw;
+        regPw2 = pw2;
+        if (pw.length < 8) {
+          applicantErr = "Elegí una contraseña de al menos 8 caracteres para tu cuenta.";
+          V.err = applicantErr;
+          return;
+        }
+        if (pw !== pw2) {
+          applicantErr = "Las contraseñas no coinciden.";
+          V.err = applicantErr;
+          return;
+        }
+        try {
+          await cloud.registerOrSignInApplicant(email, pw);
+        } catch (e) {
+          applicantErr = e instanceof Error ? e.message : "No se pudo crear tu cuenta.";
+          V.err = applicantErr;
+          return;
+        }
+      }
+
+      const code = "SAPEV-" + String(Math.floor(Math.random() * 900000 + 100000));
+      const appObj = {
+        code, f, at: Date.now(), res: "", et: ["P", "P", "P"],
+        cat: "", cup: "", cargos: "", rot: "", qrUrl: "", qrImg: "",
+        cred: false, credAt: 0, msgs: [], hist: [], san: [], cert: [], hh: [],
+      };
+      try {
+        await cloud.createApplication(appObj, V.pend);
+        V.pend = {};
+        regPw = "";
+        regPw2 = "";
+        V.code = code;
+        V.me = code;
+        V.tab = "seg";
+        V.f = {};
+        V.step = 0;
+        applicantMsg = "Tu postulación se guardó en la nube. Podés consultarla desde cualquier dispositivo ingresando con tu correo y contraseña.";
+        syncSubscriptions();
+      } catch (e) {
+        if (e && (e.code === "sapev/duplicate-account" || e.code === "sapev/duplicate" || e.code === "sapev/closed")) {
+          applicantErr = e.message;
+        } else {
+          applicantErr = "No se pudo enviar tu postulación a la nube. Verificá tu conexión e intentá nuevamente.";
+        }
+        V.err = applicantErr;
+      }
     } finally {
+      sendInFlight = false;
       cloudBusy = false;
       render(true);
     }
@@ -1631,9 +1651,23 @@ render();
     const notices = `${staffMsg ? `<div class="ok-b">${esc(staffMsg)}</div>` : ""}${staffErr ? `<div class="err">${esc(staffErr)}</div>` : ""}`;
     const a = DB.apps.find(x => x.code === V.sel);
     if (!a) {
+      const normDocKey = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const docCounts = {};
+      const mailCounts = {};
+      for (const x of DB.apps) {
+        const dk = normDocKey(x.f?.doc);
+        if (dk.length >= 5) docCounts[dk] = (docCounts[dk] || 0) + 1;
+        const mk = String(x.ownerEmail || x.f?.mail || "").trim().toLowerCase();
+        if (mk) mailCounts[mk] = (mailCounts[mk] || 0) + 1;
+      }
+      const isPossibleDup = (x) => {
+        const dk = normDocKey(x.f?.doc);
+        const mk = String(x.ownerEmail || x.f?.mail || "").trim().toLowerCase();
+        return (dk.length >= 5 && docCounts[dk] > 1) || (mk && mailCounts[mk] > 1);
+      };
       return `${top}${notices}${adm ? convocatoriaPanel() : ""}${adm ? legacyImportCard() : ""}${adm ? staffPanelCloud() : ""}
         <h2>Postulaciones (${DB.apps.length})</h2>
-        <div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${DB.apps.map(x => `<tr><td>${esc(x.code)}</td><td>${esc((x.f.nom || "") + " " + (x.f.ape || ""))}</td><td>${PUESTOS[x.f.pu]?.n || ""}</td><td>${x.et.map(s => ETL[s][1]).join(" ")}</td><td><span class="pill">${x.res === "ap" ? "Aprobada" : x.res === "re" ? "Rechazada" : "En proceso"}</span></td><td><button class="btn" onclick="V.sel='${esc(x.code)}';V.vk=null;V.dok=false;staffErr='';staffMsg='';cancelDelC();cancelResetPw()">Abrir</button></td></tr>`).join("") || '<tr><td colspan="6">Todavía no hay postulaciones registradas.</td></tr>'}</table></div>
+        <div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${DB.apps.map(x => `<tr><td>${esc(x.code)}</td><td>${esc((x.f.nom || "") + " " + (x.f.ape || ""))}</td><td>${PUESTOS[x.f.pu]?.n || ""}</td><td>${x.et.map(s => ETL[s][1]).join(" ")}</td><td><span class="pill">${x.res === "ap" ? "Aprobada" : x.res === "re" ? "Rechazada" : "En proceso"}</span>${isPossibleDup(x) ? ' <span class="pill" style="background:#fef3c7;color:#92400e">Posible duplicada</span>' : ""}</td><td><button class="btn" onclick="V.sel='${esc(x.code)}';V.vk=null;V.dok=false;staffErr='';staffMsg='';cancelDelC();cancelResetPw()">Abrir</button></td></tr>`).join("") || '<tr><td colspan="6">Todavía no hay postulaciones registradas.</td></tr>'}</table></div>
         ${auditPanel()}
         <div class="card"><h3>Chat interno de RR. HH.</h3><div style="max-height:260px;overflow:auto">${(DB.rhchat || []).map(m => `<div class="msg t"><b>${esc(m.u)}</b>: ${esc(m.t)}<br><span class="hint">${fmt(m.at)}</span></div>`).join("") || '<p class="hint">Sin mensajes todavía.</p>'}</div><div style="display:flex;gap:8px;margin-top:8px"><input id="chat" placeholder="Escribir al equipo" onkeydown="if(event.key=='Enter')chatRH()"><button class="btn" onclick="chatRH()">Enviar</button></div></div>`;
     }
@@ -1676,6 +1710,9 @@ render();
         $("app").innerHTML = `<h2>Postularme</h2><div class="card"><p class="hint">Verificando si la convocatoria está abierta...</p></div>`;
       } else if (convocatoria.applicationsOpen === false) {
         $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">Postulaciones cerradas</h3><p style="font-size:16px;line-height:1.55">${esc(convocatoria.closedMessage || DEFAULT_CLOSED_MSG)}</p><div class="ok-b">Si ya enviaste una postulación anteriormente, podés consultarla desde la pestaña <b>«Seguir mi postulación»</b>.</div></div>`;
+      } else if (applicantUser && ownApps.length > 0) {
+        const ex = ownApps[0];
+        $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">Ya tenés una postulación registrada</h3><p style="font-size:16px;line-height:1.55">Tu cuenta <b>${esc(applicantUser.email || "")}</b> ya tiene la postulación <b>${esc(ex.code)}</b> registrada. Para evitar duplicados, solo se permite una postulación por persona y por cuenta.</p><div class="row" style="justify-content:flex-start"><button class="btn v" onclick="V.code='${esc(ex.code)}';V.tab='seg';V.err='';applicantErr='';render()">Ver mi postulación / Mi perfil</button></div></div>`;
       } else {
         if (V.step === 4) {
           const card = $("app").querySelector(".card");
@@ -1689,7 +1726,14 @@ render();
               box.innerHTML = `<div class="ok-b">Tu postulación quedará asociada a tu cuenta <b>${esc(applicantUser.email || "")}</b>.</div>`;
             }
             const row = card.querySelector(".row");
-            if (row) card.insertBefore(box, row);
+            if (row) {
+              card.insertBefore(box, row);
+              const submitBtn = row.querySelectorAll("button")[1];
+              if (submitBtn && (cloudBusy || sendInFlight)) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = "Enviando...";
+              }
+            }
           }
         }
         if (V.step === 2) {
