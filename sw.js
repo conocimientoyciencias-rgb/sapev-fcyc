@@ -1,4 +1,4 @@
-const CACHE_NAME = "sapev-shell-v1";
+const CACHE_NAME = "sapev-shell-v2";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -53,9 +53,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first for HTML and app scripts so updates arrive right away
+  // Network-first (revalidating HTTP cache) for HTML and app scripts so updates arrive right away
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-cache" })
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();
