@@ -35,6 +35,16 @@ service cloud.firestore {
       );
     }
 
+    function isApprovedVolunteer() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/volunteer_access/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/volunteer_access/$(request.auth.uid)).data.active == true;
+    }
+
+    function canUseVolunteerChat() {
+      return isStaff() || isApprovedVolunteer();
+    }
+
     function isAppOwnerData(data) {
       return isSignedIn() && (
         (data.ownerUid is string && data.ownerUid != '' && data.ownerUid == request.auth.uid) ||
@@ -134,12 +144,14 @@ service cloud.firestore {
         (!('foto' in f) || isStrLen(f.foto, 200000)) &&
         (!('files' in f) || (f.files is map && f.files.keys().size() <= 10)) &&
         (!('prefs' in f) || (f.prefs is list && f.prefs.size() <= 30 && (f.prefs.size() == 0 || f.prefs[0] is string))) &&
-        (!('habs' in f) || (f.habs is list && f.habs.size() <= 30 && (f.habs.size() == 0 || f.habs[0] is string)));
+        (!('hab' in f) || (f.hab is list && f.hab.size() <= 30 && (f.hab.size() == 0 || f.hab[0] is string))) &&
+        (!('habs' in f) || (f.habs is list && f.habs.size() <= 30 && (f.habs.size() == 0 || f.habs[0] is string))) &&
+        (!('fr' in f) || (f.fr is list && f.fr.size() <= 10 && (f.fr.size() == 0 || f.fr[0] is string)));
     }
 
     function isValidApplication(data) {
       return data.keys().hasAll(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'lastMsgAt', 'lastMsgBy', 'createdAt', 'updatedAt']) &&
         isStrLen(data.code, 40) && data.code.matches('^SAPEV-[0-9]{4,10}$') &&
         isStrLen(data.ownerUid, 128) &&
         isStrLen(data.ownerEmail, 160) &&
@@ -155,8 +167,47 @@ service cloud.firestore {
         isStrLen(data.qrImg, 160000) &&
         data.cred is bool &&
         data.credAt is number &&
+        (!('lastMsgAt' in data) || data.lastMsgAt is number) &&
+        (!('lastMsgBy' in data) || data.lastMsgBy in ['', 'u', 't']) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidPublicCredential(data) {
+      return data.keys().hasAll(['code', 'fullName', 'cat', 'cup', 'cargos', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'fullName', 'cat', 'cup', 'cargos', 'status', 'updatedAt']) &&
+        isStrLen(data.code, 40) && data.code.matches('^SAPEV-[0-9]{4,10}$') &&
+        isStrLen(data.fullName, 240) &&
+        isStrLen(data.cat, 10) &&
+        isStrLen(data.cup, 60) &&
+        isStrLen(data.cargos, 2000) &&
+        data.status in ['active', 'revoked'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVolunteerAccess(data) {
+      return data.keys().hasAll(['uid', 'appCode', 'displayName', 'cat', 'active', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'appCode', 'displayName', 'cat', 'active', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStrLen(data.appCode, 40) && data.appCode.matches('^SAPEV-[0-9]{4,10}$') &&
+        isStrLen(data.displayName, 200) &&
+        isStrLen(data.cat, 10) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVolunteerChat(data) {
+      return data.keys().hasAll(['u', 'cat', 'isStaffSender', 't', 'senderUid', 'appCode', 'retracted', 'at', 'createdAt']) &&
+        data.keys().hasOnly(['u', 'cat', 'isStaffSender', 't', 'senderUid', 'appCode', 'retracted', 'at', 'createdAt']) &&
+        isStrLen(data.u, 200) &&
+        isStrLen(data.cat, 10) &&
+        data.isStaffSender is bool &&
+        isStrLen(data.t, 2000) &&
+        isStrLen(data.senderUid, 128) &&
+        isStrLen(data.appCode, 40) &&
+        data.retracted is bool &&
+        data.at is number &&
+        data.createdAt is timestamp;
     }
 
     function isValidMessage(data) {
@@ -274,6 +325,65 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /public_credentials/{appId} {
+      allow get: if isValidId(appId);
+      allow list: if false;
+      allow create, update: if isStaff() &&
+        isValidId(appId) &&
+        isValidPublicCredential(incoming()) &&
+        incoming().code == appId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(appId);
+    }
+
+    match /volunteer_access/{uid} {
+      allow get: if isValidId(uid) && (isStaff() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isStaff();
+      allow create, update: if isValidId(uid) &&
+        isValidVolunteerAccess(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedAt == request.time && (
+          isStaff() || (
+            isSignedIn() &&
+            request.auth.uid == uid &&
+            incoming().active == true &&
+            exists(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
+            get(/databases/$(database)/documents/applications/$(incoming().appCode)).data.ownerUid == request.auth.uid &&
+            get(/databases/$(database)/documents/applications/$(incoming().appCode)).data.res == 'ap' &&
+            incoming().cat == get(/databases/$(database)/documents/applications/$(incoming().appCode)).data.cat
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /volunteer_chat/{msgId} {
+      allow get: if isValidId(msgId) && canUseVolunteerChat();
+      allow list: if canUseVolunteerChat();
+      allow create: if canUseVolunteerChat() &&
+        isValidId(msgId) &&
+        isValidVolunteerChat(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().retracted == false &&
+        incoming().t.size() >= 1 &&
+        incoming().isStaffSender == isStaff() &&
+        incoming().createdAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(msgId) &&
+        canUseVolunteerChat() &&
+        existing().senderUid == request.auth.uid &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().at == existing().at &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().u == existing().u &&
+        incoming().cat == existing().cat &&
+        incoming().appCode == existing().appCode &&
+        incoming().isStaffSender == existing().isStaffSender &&
+        incoming().retracted == true &&
+        incoming().t == '' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['retracted', 't']);
+      allow delete: if isAdmin() && isValidId(msgId);
+    }
+
     match /application_locks/{lockId} {
       allow get: if isValidId(lockId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin();
@@ -371,21 +481,21 @@ service cloud.firestore {
         incoming().code == existing().code &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Tier 1: C1 Admin can update operational fields (including res, cred, et, f, ownerUid linking)
+          // Tier 1: C1 Admin can update operational fields (including res, cred, et, f, ownerUid linking, unread marker)
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'ownerUid', 'ownerEmail', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'ownerUid', 'ownerEmail', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
           ) ||
-          // Tier 2: HR Staff can update stages, credential fields, form corrections, but NOT res
+          // Tier 2: HR Staff can update stages, credential fields, form corrections, unread marker, but NOT res
           (
             isStaff() &&
             incoming().ownerUid == existing().ownerUid &&
             incoming().ownerEmail == existing().ownerEmail &&
             incoming().res == existing().res &&
             (existing().res == '' || incoming().et == existing().et) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
           ) ||
-          // Tier 3: Approved volunteer can edit non-identity form fields, and verified owner can link empty ownerUid
+          // Tier 3: Approved volunteer can edit non-identity form fields; owner can mark own message timestamp or link empty ownerUid
           (
             isAppOwnerData(existing()) &&
             incoming().ownerEmail == existing().ownerEmail &&
@@ -400,6 +510,12 @@ service cloud.firestore {
             incoming().cred == existing().cred &&
             incoming().credAt == existing().credAt && (
               (existing().ownerUid == '' && incoming().ownerUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'updatedAt'])) ||
+              (
+                incoming().ownerUid == existing().ownerUid &&
+                incoming().lastMsgBy == 'u' &&
+                incoming().lastMsgAt is number &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['lastMsgAt', 'lastMsgBy', 'updatedAt'])
+              ) ||
               (
                 existing().res == 'ap' &&
                 incoming().ownerUid == existing().ownerUid &&

@@ -254,6 +254,12 @@ function toAppPayload(appObj, ownerUid, ownerEmail, isCreate) {
     credAt: Number(appObj.credAt) || 0,
     updatedAt: serverTimestamp(),
   };
+  if (typeof appObj.lastMsgAt === "number" && appObj.lastMsgAt > 0) {
+    data.lastMsgAt = appObj.lastMsgAt;
+  }
+  if (appObj.lastMsgBy === "u" || appObj.lastMsgBy === "t" || appObj.lastMsgBy === "") {
+    data.lastMsgBy = appObj.lastMsgBy;
+  }
   if (isCreate) {
     data.createdAt = serverTimestamp();
   }
@@ -282,6 +288,8 @@ function docToApp(snap) {
     qrImg: d.qrImg || "",
     cred: Boolean(d.cred),
     credAt: Number(d.credAt) || 0,
+    lastMsgAt: Number(d.lastMsgAt) || 0,
+    lastMsgBy: d.lastMsgBy === "u" || d.lastMsgBy === "t" ? d.lastMsgBy : "",
     msgs: [],
     hist: [],
     san: [],
@@ -360,6 +368,8 @@ let ownDetailUnsubs = [];
 let staffListUnsubs = [];
 let staffDetailUnsubs = [];
 let rhUnsubs = [];
+let applicantVolChatUnsubs = [];
+let staffVolChatUnsubs = [];
 let authCallbacks = [];
 let resolveReady;
 const readyPromise = new Promise((res) => {
@@ -553,6 +563,7 @@ export const SapevCloud = {
   getConvocatoria: () => state.convocatoria,
   defaultClosedMessage: DEFAULT_CLOSED_MESSAGE,
   resetContactEmail: RESET_CONTACT_EMAIL,
+  adminKeyHash: ADMIN_KEY_HASH,
   friendlyAuthError,
   sha256Hex,
 
@@ -886,6 +897,19 @@ export const SapevCloud = {
       });
     } catch (_e) {}
 
+    // Sincronizar acceso al chat grupal de voluntarios si estaba aprobado
+    if (appData.res === "ap") {
+      if (oldUid && oldUid !== newUid) {
+        await deleteDoc(doc(staffDb, "volunteer_access", oldUid)).catch(() => {});
+      }
+      await this.syncVolunteerAccess({
+        ...appData,
+        code: appCode,
+        ownerUid: newUid,
+        f: nextForm,
+      }, true).catch(() => {});
+    }
+
     return { oldEmail, newEmail, newUid };
   },
 
@@ -922,57 +946,60 @@ export const SapevCloud = {
     if (!state.staffRole.isAdmin || !state.staffUser) {
       throw new Error("Solo el Administrador C1 puede limpiar los datos de prueba.");
     }
+    const MAX_ROUNDS = 25;
     let deletedApps = 0;
     let deletedLocks = 0;
     let deletedChat = 0;
+    let deletedVolChat = 0;
+    let deletedVolAccess = 0;
+    let deletedPubCreds = 0;
     let deletedAudit = 0;
+    let failedCount = 0;
 
-    // 1) Eliminar todas las postulaciones y sus subcolecciones/archivos (en tandas)
-    while (true) {
+    const drainCollection = async (colName, batchLimit, counterFn) => {
+      for (let round = 0; round < MAX_ROUNDS; round++) {
+        const snap = await getDocs(query(collection(staffDb, colName), limit(batchLimit)));
+        if (snap.empty) break;
+        let roundDeleted = 0;
+        for (const d of snap.docs) {
+          try {
+            await deleteDoc(d.ref);
+            roundDeleted++;
+            counterFn();
+          } catch (_e) {
+            failedCount++;
+          }
+        }
+        if (snap.size < batchLimit || roundDeleted === 0) break;
+      }
+    };
+
+    // 1) Eliminar todas las postulaciones y sus subcolecciones/archivos (con tope de seguridad)
+    for (let round = 0; round < MAX_ROUNDS; round++) {
       const appsSnap = await getDocs(query(collection(staffDb, "applications"), limit(100)));
       if (appsSnap.empty) break;
+      let roundDeleted = 0;
       for (const appDoc of appsSnap.docs) {
-        const code = appDoc.id;
-        await this.deleteApplication(code);
-        deletedApps++;
+        try {
+          await this.deleteApplication(appDoc.id);
+          roundDeleted++;
+          deletedApps++;
+        } catch (_e) {
+          failedCount++;
+        }
       }
-      if (appsSnap.size < 100) break;
+      if (appsSnap.size < 100 || roundDeleted === 0) break;
     }
 
-    // 2) Eliminar cualquier candado residual de postulaciones
-    while (true) {
-      const locksSnap = await getDocs(query(collection(staffDb, "application_locks"), limit(200)));
-      if (locksSnap.empty) break;
-      for (const ld of locksSnap.docs) {
-        await deleteDoc(ld.ref).catch(() => {});
-        deletedLocks++;
-      }
-      if (locksSnap.size < 200) break;
-    }
+    // 2) Limpiar candados, verificaciones públicas, accesos y chats
+    await drainCollection("application_locks", 200, () => { deletedLocks++; });
+    await drainCollection("public_credentials", 200, () => { deletedPubCreds++; });
+    await drainCollection("volunteer_access", 200, () => { deletedVolAccess++; });
+    await drainCollection("volunteer_chat", 200, () => { deletedVolChat++; });
+    await drainCollection("rh_chat", 200, () => { deletedChat++; });
+    await drainCollection("audit_logs", 200, () => { deletedAudit++; });
 
-    // 3) Limpiar chat interno de RR. HH.
-    while (true) {
-      const chatSnap = await getDocs(query(collection(staffDb, "rh_chat"), limit(200)));
-      if (chatSnap.empty) break;
-      for (const cd of chatSnap.docs) {
-        await deleteDoc(cd.ref).catch(() => {});
-        deletedChat++;
-      }
-      if (chatSnap.size < 200) break;
-    }
-
-    // 4) Limpiar registro de auditoría de prueba
-    while (true) {
-      const audSnap = await getDocs(query(collection(staffDb, "audit_logs"), limit(200)));
-      if (audSnap.empty) break;
-      for (const ad of audSnap.docs) {
-        await deleteDoc(ad.ref).catch(() => {});
-        deletedAudit++;
-      }
-      if (audSnap.size < 200) break;
-    }
-
-    // 5) Limpiar datos locales de prueba de este navegador
+    // 3) Limpiar datos locales de prueba de este navegador
     try {
       localStorage.removeItem("sapev");
     } catch (_e) {}
@@ -982,10 +1009,10 @@ export const SapevCloud = {
       }
     } catch (_e) {}
 
-    // 6) Registrar un único evento inicial limpio
+    // 4) Registrar un único evento inicial limpio
     await this.addAuditLog(state.staffRole.staffCup || "C1-ADMIN", "-", "Inicio desde cero: datos de prueba eliminados");
 
-    return { deletedApps, deletedLocks, deletedChat, deletedAudit };
+    return { deletedApps, deletedLocks, deletedChat, deletedVolChat, deletedVolAccess, deletedPubCreds, deletedAudit, failedCount };
   },
 
   async signOutApplicant() {
@@ -1020,16 +1047,22 @@ export const SapevCloud = {
   clearApplicantSubscriptions() {
     clearList(ownListUnsubs);
     clearList(ownDetailUnsubs);
+    clearList(applicantVolChatUnsubs);
   },
 
   clearApplicantDetailSubscriptions() {
     clearList(ownDetailUnsubs);
   },
 
+  clearVolunteerChatSubscriptions(scope = "applicant") {
+    clearList(scope === "staff" ? staffVolChatUnsubs : applicantVolChatUnsubs);
+  },
+
   clearStaffSubscriptions() {
     clearList(staffListUnsubs);
     clearList(staffDetailUnsubs);
     clearList(rhUnsubs);
+    clearList(staffVolChatUnsubs);
   },
 
   clearStaffDetailSubscriptions() {
@@ -1041,16 +1074,17 @@ export const SapevCloud = {
     this.clearStaffSubscriptions();
   },
 
-  subscribeStaffApplications(onUpdate, onError) {
+  subscribeStaffApplications(onUpdate, onError, maxLimit = 200) {
     clearList(staffListUnsubs);
     if (!state.staffRole.isStaff || !state.staffUser) return;
     const path = "applications";
-    const q = query(collection(staffDb, path), limit(200));
+    const safeLimit = Math.min(Math.max(Number(maxLimit) || 200, 50), 2000);
+    const q = query(collection(staffDb, path), orderBy("at", "desc"), limit(safeLimit));
     const unsub = onSnapshot(
       q,
       (snap) => {
-        const list = snap.docs.map(docToApp).sort((a, b) => (b.at || 0) - (a.at || 0));
-        onUpdate(list);
+        const list = snap.docs.map(docToApp);
+        onUpdate(list, { hasMore: snap.docs.length >= safeLimit, limit: safeLimit });
       },
       (err) => {
         if (onError) onError(err);
@@ -1215,7 +1249,7 @@ export const SapevCloud = {
     rhUnsubs.push(
       onSnapshot(
         query(collection(staffDb, "rh_chat"), orderBy("at", "asc"), limit(150)),
-        (s) => onChat(s.docs.map((d) => d.data())),
+        (s) => onChat(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
         (err) => handleFirestoreError(err, OperationType.LIST, "rh_chat", staffAuth)
       )
     );
@@ -1374,6 +1408,10 @@ export const SapevCloud = {
         await deleteDoc(fd.ref).catch(() => {});
       }
       await deleteDoc(doc(staffDb, "applications", code));
+      await deleteDoc(doc(staffDb, "public_credentials", code)).catch(() => {});
+      if (ownerUid) {
+        await deleteDoc(doc(staffDb, "volunteer_access", ownerUid)).catch(() => {});
+      }
 
       const lockIds = [];
       if (ownerUid) lockIds.push(`uid_${ownerUid}`);
@@ -1398,17 +1436,24 @@ export const SapevCloud = {
     if (!user) throw new Error("Iniciá sesión para enviar mensajes.");
     const cleanText = clip(String(text || "").trim(), 2000);
     if (!cleanText) return;
+    const now = Date.now();
+    const senderKind = w === "t" ? "t" : "u";
     const msgId = makeId("m");
     const path = `applications/${code}/messages/${msgId}`;
     try {
       await setDoc(doc(db, "applications", code, "messages", msgId), {
-        w: w === "t" ? "t" : "u",
+        w: senderKind,
         t: cleanText,
         senderUid: user.uid,
         senderLabel: clip(senderLabel || user.email || "Usuario", 160),
-        at: Date.now(),
+        at: now,
         createdAt: serverTimestamp(),
       });
+      await updateDoc(doc(db, "applications", code), {
+        lastMsgAt: now,
+        lastMsgBy: senderKind,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path, auth);
     }
@@ -1551,6 +1596,159 @@ export const SapevCloud = {
     }
   },
 
+  async deleteRhChat(msgId) {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede eliminar mensajes del chat interno.");
+    }
+    if (!msgId) return;
+    const path = `rh_chat/${msgId}`;
+    try {
+      await deleteDoc(doc(staffDb, "rh_chat", msgId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
+    }
+  },
+
+  // ---- Verificación pública de credenciales por QR (sin datos personales sensibles) ----
+  async syncPublicCredential(appObj) {
+    if (!state.staffRole.isStaff || !state.staffUser || !appObj || !appObj.code) return;
+    const path = `public_credentials/${appObj.code}`;
+    const fullName = clip(`${appObj.f?.nom || ""} ${appObj.f?.ape || ""}`.trim(), 240);
+    const isActive = appObj.res === "ap" && Boolean(appObj.cred);
+    try {
+      await setDoc(doc(staffDb, "public_credentials", appObj.code), {
+        code: clip(appObj.code, 40),
+        fullName,
+        cat: clip(appObj.cat || "", 10),
+        cup: clip(appObj.cup || "", 60),
+        cargos: clip(appObj.cargos || "", 2000),
+        status: isActive ? "active" : "revoked",
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path, staffAuth);
+    }
+  },
+
+  async getPublicCredential(codeRaw) {
+    const code = String(codeRaw || "").trim().toUpperCase();
+    if (!/^SAPEV-[0-9]{4,10}$/.test(code)) return null;
+    try {
+      const snap = await getDoc(doc(applicantDb, "public_credentials", code));
+      return snap.exists() ? snap.data() : null;
+    } catch (_e) {
+      return null;
+    }
+  },
+
+  // ---- Acceso y chat grupal de voluntarios (aprobados + RR. HH.) ----
+  async ensureVolunteerAccess(appObj) {
+    const user = applicantAuth.currentUser;
+    if (!user || !appObj || appObj.res !== "ap" || appObj.ownerUid !== user.uid) return false;
+    const displayName = clip(`${appObj.f?.nom || ""} ${appObj.f?.ape || ""}`.trim() || "Voluntario/a", 200);
+    const cat = clip(appObj.cat || "", 10);
+    try {
+      await setDoc(doc(applicantDb, "volunteer_access", user.uid), {
+        uid: user.uid,
+        appCode: clip(appObj.code, 40),
+        displayName,
+        cat,
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  },
+
+  async syncVolunteerAccess(appObj, active) {
+    if (!state.staffRole.isStaff || !state.staffUser || !appObj || !appObj.ownerUid) return;
+    const displayName = clip(`${appObj.f?.nom || ""} ${appObj.f?.ape || ""}`.trim() || "Voluntario/a", 200);
+    try {
+      await setDoc(doc(staffDb, "volunteer_access", appObj.ownerUid), {
+        uid: clip(appObj.ownerUid, 128),
+        appCode: clip(appObj.code, 40),
+        displayName,
+        cat: clip(appObj.cat || "", 10),
+        active: Boolean(active),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (_e) {}
+  },
+
+  subscribeVolunteerChat(onUpdate, onError, scope = "applicant") {
+    const listRef = scope === "staff" ? staffVolChatUnsubs : applicantVolChatUnsubs;
+    clearList(listRef);
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser) return;
+    const path = "volunteer_chat";
+    const unsub = onSnapshot(
+      query(collection(db, path), orderBy("at", "asc"), limit(200)),
+      (s) => {
+        onUpdate(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      (err) => {
+        if (onError) onError(err);
+      }
+    );
+    listRef.push(unsub);
+  },
+
+  async addVolunteerChat(text, meta = {}, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user) throw new Error("Iniciá sesión para enviar mensajes.");
+    const cleanText = clip(String(text || "").trim(), 2000);
+    if (!cleanText) return;
+    const msgId = makeId("vc");
+    const path = `volunteer_chat/${msgId}`;
+    const isStaffSender = scope === "staff" && Boolean(state.staffRole.isStaff);
+    try {
+      await setDoc(doc(db, "volunteer_chat", msgId), {
+        u: clip(meta.displayName || (isStaffSender ? (state.staffRole.staffCup || "RR. HH.") : "Voluntario/a"), 200),
+        cat: clip(meta.cat || (isStaffSender ? (state.staffRole.isAdmin ? "1" : "RH") : ""), 10),
+        isStaffSender,
+        t: cleanText,
+        senderUid: user.uid,
+        appCode: clip(meta.appCode || "", 40),
+        retracted: false,
+        at: Date.now(),
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async retractVolunteerChat(msgId, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !msgId) throw new Error("No se pudo anular el envío.");
+    const path = `volunteer_chat/${msgId}`;
+    try {
+      await updateDoc(doc(db, "volunteer_chat", msgId), {
+        retracted: true,
+        t: "",
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path, auth);
+    }
+  },
+
+  async deleteVolunteerChat(msgId) {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede eliminar mensajes.");
+    }
+    if (!msgId) return;
+    const path = `volunteer_chat/${msgId}`;
+    try {
+      await deleteDoc(doc(staffDb, "volunteer_chat", msgId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
+    }
+  },
+
   async addAuditLog(uLabel, code, text) {
     const user = staffAuth.currentUser;
     if (!user || !state.staffRole.isStaff) return;
@@ -1635,6 +1833,18 @@ export const SapevCloud = {
     }
   },
 
+  async deleteStaffMember(uid) {
+    if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede eliminar claves de RR. HH.");
+    const cleanUid = String(uid || "").trim();
+    if (!cleanUid) throw new Error("ID de miembro inválido.");
+    const path = `staff_uids/${cleanUid}`;
+    try {
+      await deleteDoc(doc(staffDb, "staff_uids", cleanUid));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
+    }
+  },
+
   async uploadFile(code, keyOrId, fileObj, isExactId = false, scope = "applicant") {
     const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
@@ -1709,6 +1919,14 @@ export const SapevCloud = {
       const ownerEmail = String(a.f?.mail || "").trim().toLowerCase();
       const payload = toAppPayload(a, "", ownerEmail, true);
       await setDoc(doc(staffDb, "applications", a.code), payload);
+      const normDoc = normalizeDocNumber(payload.f?.doc || "");
+      if (normDoc.length >= 5) {
+        await setDoc(doc(staffDb, "application_locks", `doc_${await sha256Hex(normDoc)}`), {
+          appCode: a.code,
+          ownerUid: staffAuth.currentUser.uid,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
 
       for (const h of a.hist || []) {
         if (Array.isArray(h) && h[1]) await this.addHistory(a.code, h[1], "staff");

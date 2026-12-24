@@ -82,6 +82,8 @@
         "qrImg": { "type": "string", "maxLength": 160000 },
         "cred": { "type": "boolean" },
         "credAt": { "type": "number" },
+        "lastMsgAt": { "type": "number" },
+        "lastMsgBy": { "type": "string", "enum": ["", "u", "t"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -207,6 +209,52 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["at", "u", "code", "t", "actorUid", "createdAt"]
+    },
+    "PublicCredential": {
+      "title": "PublicCredential",
+      "description": "Public read-only non-PII credential verification card fetched individually via QR code.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40, "pattern": "^SAPEV-[0-9]{4,10}$" },
+        "fullName": { "type": "string", "maxLength": 240 },
+        "cat": { "type": "string", "maxLength": 10 },
+        "cup": { "type": "string", "maxLength": 60 },
+        "cargos": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "fullName", "cat", "cup", "cargos", "status", "updatedAt"]
+    },
+    "VolunteerAccess": {
+      "title": "VolunteerAccess",
+      "description": "Allowlist entry granting an approved volunteer access to the volunteer group chat.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appCode": { "type": "string", "maxLength": 40, "pattern": "^SAPEV-[0-9]{4,10}$" },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "cat": { "type": "string", "maxLength": 10 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "appCode", "displayName", "cat", "active", "updatedAt"]
+    },
+    "VolunteerChatMessage": {
+      "title": "VolunteerChatMessage",
+      "description": "Shared group chat message visible to approved volunteers and HR staff, supporting sender unsend and C1-ADMIN permanent delete.",
+      "type": "object",
+      "properties": {
+        "u": { "type": "string", "maxLength": 200 },
+        "cat": { "type": "string", "maxLength": 10 },
+        "isStaffSender": { "type": "boolean" },
+        "t": { "type": "string", "maxLength": 2000 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "appCode": { "type": "string", "maxLength": 40 },
+        "retracted": { "type": "boolean" },
+        "at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["u", "cat", "isStaffSender", "t", "senderUid", "appCode", "retracted", "at", "createdAt"]
     }
   },
   "firestore": {
@@ -269,6 +317,18 @@
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable HR audit log."
+    },
+    "/public_credentials/{appId}": {
+      "schema": { "$ref": "#/entities/PublicCredential" },
+      "description": "Public single-document credential verification endpoint without PII."
+    },
+    "/volunteer_access/{uid}": {
+      "schema": { "$ref": "#/entities/VolunteerAccess" },
+      "description": "Allowlist for approved volunteers allowed in the volunteer group chat."
+    },
+    "/volunteer_chat/{msgId}": {
+      "schema": { "$ref": "#/entities/VolunteerChatMessage" },
+      "description": "Group chat for all approved volunteers and HR team."
     }
   }
 }
