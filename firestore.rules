@@ -277,18 +277,21 @@ service cloud.firestore {
     match /application_locks/{lockId} {
       allow get: if isValidId(lockId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin();
-      allow create: if isSignedIn() &&
-        isValidId(lockId) &&
+      allow create: if isValidId(lockId) &&
         isValidApplicationLock(incoming()) &&
-        incoming().ownerUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        !exists(/databases/$(database)/documents/application_locks/$(lockId)) &&
-        !exists(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
-        ((lockId == ('uid_' + request.auth.uid)) || lockId.matches('^doc_[a-f0-9]{64}$')) &&
-        existsAfter(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
-        getAfter(/databases/$(database)/documents/applications/$(incoming().appCode)).data.ownerUid == request.auth.uid &&
-        existsAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))) &&
-        getAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))).data.appCode == incoming().appCode;
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            isSignedIn() &&
+            incoming().ownerUid == request.auth.uid &&
+            !exists(/databases/$(database)/documents/application_locks/$(lockId)) &&
+            !exists(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
+            ((lockId == ('uid_' + request.auth.uid)) || lockId.matches('^doc_[a-f0-9]{64}$')) &&
+            existsAfter(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
+            getAfter(/databases/$(database)/documents/applications/$(incoming().appCode)).data.ownerUid == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))) &&
+            getAfter(/databases/$(database)/documents/application_locks/$(('uid_' + request.auth.uid))).data.appCode == incoming().appCode
+          )
+        );
       allow update: if false;
       allow delete: if isAdmin() && isValidId(lockId);
     }
@@ -534,7 +537,8 @@ service cloud.firestore {
         isValidAuditLog(incoming()) &&
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
     }
   }
 }

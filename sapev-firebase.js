@@ -804,7 +804,188 @@ export const SapevCloud = {
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path, staffAuth);
     }
+    try {
+      await setDoc(doc(staffDb, "application_locks", `uid_${newUid}`), {
+        appCode,
+        ownerUid: newUid,
+        createdAt: serverTimestamp(),
+      });
+    } catch (_e) {}
     return newUid;
+  },
+
+  async changeApplicantAccount(appCode, newEmailRaw, tempPasswordRaw) {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede cambiar el usuario o correo.");
+    }
+    const newEmail = String(newEmailRaw || "").trim().toLowerCase();
+    const password = String(tempPasswordRaw || "").trim();
+    if (!/\S+@\S+\.\S+/.test(newEmail)) throw new Error("Ingresá un nuevo correo electrónico válido.");
+    if (isInternalAuthEmail(newEmail)) {
+      throw new Error("Este correo está reservado para el sistema interno.");
+    }
+    if (password.length < 8) throw new Error("La contraseña temporal debe tener al menos 8 caracteres.");
+
+    const path = `applications/${appCode}`;
+    const appSnap = await getDoc(doc(staffDb, "applications", appCode)).catch((err) => {
+      handleFirestoreError(err, OperationType.GET, path, staffAuth);
+    });
+    if (!appSnap || !appSnap.exists()) {
+      throw new Error("No se encontró la postulación en la nube.");
+    }
+    const appData = appSnap.data() || {};
+    const oldUid = String(appData.ownerUid || "");
+    const oldEmail = String(appData.ownerEmail || appData.f?.mail || "").trim().toLowerCase();
+    if (newEmail === oldEmail) {
+      throw new Error("El nuevo correo es igual al actual. Si solo necesitás cambiar la contraseña, usá «Restablecer contraseña».");
+    }
+
+    const secApp = initializeApp(cfg, `volEmailReset_${Date.now()}`);
+    const secAuth = getAuth(secApp);
+    let newUid = "";
+    try {
+      const cred = await createUserWithEmailAndPassword(secAuth, newEmail, password);
+      newUid = cred.user.uid;
+    } catch (err) {
+      if (err && err.code === "auth/email-already-in-use") {
+        throw new Error("Ya existe una cuenta registrada con ese correo electrónico. Elegí otro correo o enviá un enlace de restablecimiento si le pertenece al voluntario.");
+      }
+      throw new Error(friendlyAuthError(err));
+    } finally {
+      await fbSignOut(secAuth).catch(() => {});
+      await deleteApp(secApp).catch(() => {});
+    }
+
+    const nextForm = sanitizeForm({ ...(appData.f || {}), mail: newEmail, mail2: newEmail });
+    try {
+      await updateDoc(doc(staffDb, "applications", appCode), {
+        ownerUid: newUid,
+        ownerEmail: newEmail,
+        f: nextForm,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path, staffAuth);
+    }
+
+    // Reemplazar candado uid_ para mantener unicidad de cuentas
+    if (oldUid && oldUid !== newUid) {
+      try {
+        const oldLockRef = doc(staffDb, "application_locks", `uid_${oldUid}`);
+        const oldLockSnap = await getDoc(oldLockRef);
+        if (oldLockSnap.exists() && oldLockSnap.data()?.appCode === appCode) {
+          await deleteDoc(oldLockRef);
+        }
+      } catch (_e) {}
+    }
+    try {
+      await setDoc(doc(staffDb, "application_locks", `uid_${newUid}`), {
+        appCode,
+        ownerUid: newUid,
+        createdAt: serverTimestamp(),
+      });
+    } catch (_e) {}
+
+    return { oldEmail, newEmail, newUid };
+  },
+
+  async syncDocLockOnAdminEdit(appCode, oldDocRaw, newDocRaw, ownerUid) {
+    if (!state.staffRole.isAdmin || !state.staffUser) return;
+    const oldNorm = normalizeDocNumber(oldDocRaw);
+    const newNorm = normalizeDocNumber(newDocRaw);
+    if (oldNorm === newNorm) return;
+    if (oldNorm.length >= 5) {
+      try {
+        const oldRef = doc(staffDb, "application_locks", `doc_${await sha256Hex(oldNorm)}`);
+        const oldSnap = await getDoc(oldRef);
+        if (oldSnap.exists() && oldSnap.data()?.appCode === appCode) {
+          await deleteDoc(oldRef);
+        }
+      } catch (_e) {}
+    }
+    if (newNorm.length >= 5) {
+      try {
+        const newRef = doc(staffDb, "application_locks", `doc_${await sha256Hex(newNorm)}`);
+        const newSnap = await getDoc(newRef);
+        if (!newSnap.exists()) {
+          await setDoc(newRef, {
+            appCode,
+            ownerUid: ownerUid || staffAuth.currentUser.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (_e) {}
+    }
+  },
+
+  async wipeAllTestData() {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede limpiar los datos de prueba.");
+    }
+    let deletedApps = 0;
+    let deletedLocks = 0;
+    let deletedChat = 0;
+    let deletedAudit = 0;
+
+    // 1) Eliminar todas las postulaciones y sus subcolecciones/archivos (en tandas)
+    while (true) {
+      const appsSnap = await getDocs(query(collection(staffDb, "applications"), limit(100)));
+      if (appsSnap.empty) break;
+      for (const appDoc of appsSnap.docs) {
+        const code = appDoc.id;
+        await this.deleteApplication(code);
+        deletedApps++;
+      }
+      if (appsSnap.size < 100) break;
+    }
+
+    // 2) Eliminar cualquier candado residual de postulaciones
+    while (true) {
+      const locksSnap = await getDocs(query(collection(staffDb, "application_locks"), limit(200)));
+      if (locksSnap.empty) break;
+      for (const ld of locksSnap.docs) {
+        await deleteDoc(ld.ref).catch(() => {});
+        deletedLocks++;
+      }
+      if (locksSnap.size < 200) break;
+    }
+
+    // 3) Limpiar chat interno de RR. HH.
+    while (true) {
+      const chatSnap = await getDocs(query(collection(staffDb, "rh_chat"), limit(200)));
+      if (chatSnap.empty) break;
+      for (const cd of chatSnap.docs) {
+        await deleteDoc(cd.ref).catch(() => {});
+        deletedChat++;
+      }
+      if (chatSnap.size < 200) break;
+    }
+
+    // 4) Limpiar registro de auditoría de prueba
+    while (true) {
+      const audSnap = await getDocs(query(collection(staffDb, "audit_logs"), limit(200)));
+      if (audSnap.empty) break;
+      for (const ad of audSnap.docs) {
+        await deleteDoc(ad.ref).catch(() => {});
+        deletedAudit++;
+      }
+      if (audSnap.size < 200) break;
+    }
+
+    // 5) Limpiar datos locales de prueba de este navegador
+    try {
+      localStorage.removeItem("sapev");
+    } catch (_e) {}
+    try {
+      if (typeof indexedDB !== "undefined") {
+        indexedDB.deleteDatabase("sapev_files");
+      }
+    } catch (_e) {}
+
+    // 6) Registrar un único evento inicial limpio
+    await this.addAuditLog(state.staffRole.staffCup || "C1-ADMIN", "-", "Inicio desde cero: datos de prueba eliminados");
+
+    return { deletedApps, deletedLocks, deletedChat, deletedAudit };
   },
 
   async signOutApplicant() {
