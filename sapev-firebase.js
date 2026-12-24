@@ -28,6 +28,8 @@ import {
 
 const ADMIN_KEY_HASH = "c942d5f599addda517c2e976da30642aeb36e92b86b732d389f0c1e9ac8b3f08";
 const ADMIN_AUTH_EMAIL = "c1-admin@sapev-fcyc.firebaseapp.com";
+const STAFF_APP_NAME = "sapev-rh";
+const RESET_CONTACT_EMAIL = "mesadeentrada.fcyc@gmail.com";
 const CHUNK_SIZE = 580000;
 const MAX_CHUNKS = 8;
 
@@ -57,11 +59,20 @@ try {
 }
 
 window.__sapevStage = "init-firebase";
-let app, db, auth;
+let applicantApp, applicantDb, applicantAuth;
+let staffApp, staffDb, staffAuth;
 try {
-  app = getApps().length ? getApp() : initializeApp(cfg);
-  db = getFirestore(app, cfg.firestoreDatabaseId);
-  auth = getAuth(app);
+  // Sesion 1 (default): exclusivamente para Postularme y Seguir mi postulacion / Mi perfil
+  applicantApp = getApps().some((a) => a.name === "[DEFAULT]") ? getApp() : initializeApp(cfg);
+  applicantDb = getFirestore(applicantApp, cfg.firestoreDatabaseId);
+  applicantAuth = getAuth(applicantApp);
+
+  // Sesion 2 (aislada): exclusivamente para Direccion de RR. HH. / C1-ADMIN (ingreso solo por Clave)
+  staffApp = getApps().some((a) => a.name === STAFF_APP_NAME)
+    ? getApp(STAFF_APP_NAME)
+    : initializeApp(cfg, STAFF_APP_NAME);
+  staffDb = getFirestore(staffApp, cfg.firestoreDatabaseId);
+  staffAuth = getAuth(staffApp);
 } catch (err) {
   const msg = "Error al inicializar Firebase: " + (err instanceof Error ? err.message : String(err));
   window.SapevCloudError = msg;
@@ -69,8 +80,14 @@ try {
   throw err;
 }
 
-function handleFirestoreError(error, operationType, path) {
-  const user = auth.currentUser;
+function ctxForScope(scope) {
+  return scope === "staff"
+    ? { db: staffDb, auth: staffAuth }
+    : { db: applicantDb, auth: applicantAuth };
+}
+
+function handleFirestoreError(error, operationType, path, authInst = applicantAuth) {
+  const user = authInst?.currentUser || null;
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -93,7 +110,7 @@ function handleFirestoreError(error, operationType, path) {
 
 async function testConnection() {
   try {
-    await getDocFromServer(doc(db, "test", "connection"));
+    await getDocFromServer(doc(applicantDb, "test", "connection"));
   } catch (error) {
     if (error instanceof Error && error.message.includes("the client is offline")) {
       console.error("Please check your Firebase configuration.");
@@ -321,16 +338,23 @@ function dataUrlToBlob(dataUrl) {
 }
 
 const DEFAULT_CLOSED_MESSAGE = "Muchas gracias por tu interés en formar parte de nuestro equipo. En este momento las postulaciones se encuentran cerradas. Te invitamos a estar atento/a a nuestras redes sociales para enterarte de las próximas convocatorias.";
+const EMPTY_STAFF_ROLE = { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false };
 
 let state = {
   authReady: false,
-  user: null,
-  role: { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false },
+  applicantReady: false,
+  staffReady: false,
+  applicantUser: null,
+  staffUser: null,
+  staffRole: { ...EMPTY_STAFF_ROLE },
   convocatoria: { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE },
 };
 
-let activeUnsubs = [];
-let detailUnsubs = [];
+let isStaffSigningIn = false;
+let ownListUnsubs = [];
+let ownDetailUnsubs = [];
+let staffListUnsubs = [];
+let staffDetailUnsubs = [];
 let rhUnsubs = [];
 let authCallbacks = [];
 let resolveReady;
@@ -347,15 +371,16 @@ function clearList(list) {
   }
 }
 
-async function resolveUserRole(user) {
-  if (!user) {
-    return { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false };
-  }
+async function resolveStaffRole(user) {
+  if (!user) return { ...EMPTY_STAFF_ROLE };
   const emailLower = user.email ? user.email.toLowerCase() : "";
   const isInternal = isInternalAuthEmail(emailLower);
+  if (!isInternal) {
+    return { ...EMPTY_STAFF_ROLE, email: emailLower, uid: user.uid, isInternal: false };
+  }
 
   try {
-    const admSnap = await getDoc(doc(db, "admins", user.uid));
+    const admSnap = await getDoc(doc(staffDb, "admins", user.uid));
     if (admSnap.exists()) {
       const d = admSnap.data() || {};
       return {
@@ -365,13 +390,13 @@ async function resolveUserRole(user) {
         staffCup: d.label || "C1-ADMIN",
         email: emailLower,
         uid: user.uid,
-        isInternal,
+        isInternal: true,
       };
     }
   } catch (_e) {}
 
   try {
-    const stSnap = await getDoc(doc(db, "staff_uids", user.uid));
+    const stSnap = await getDoc(doc(staffDb, "staff_uids", user.uid));
     if (stSnap.exists()) {
       const d = stSnap.data() || {};
       if (d.active === true) {
@@ -382,7 +407,7 @@ async function resolveUserRole(user) {
           staffCup: d.cup || "RR. HH.",
           email: emailLower,
           uid: user.uid,
-          isInternal,
+          isInternal: true,
         };
       }
       return {
@@ -392,12 +417,12 @@ async function resolveUserRole(user) {
         staffCup: d.cup || "",
         email: emailLower,
         uid: user.uid,
-        isInternal,
+        isInternal: true,
       };
     }
   } catch (_e) {}
 
-  return { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: emailLower, uid: user.uid, isInternal };
+  return { ...EMPTY_STAFF_ROLE, email: emailLower, uid: user.uid, isInternal: true };
 }
 
 function notifyAuth() {
@@ -410,18 +435,29 @@ function notifyAuth() {
   }
 }
 
+function markAuthPartReady(part) {
+  if (part === "applicant") state.applicantReady = true;
+  if (part === "staff") state.staffReady = true;
+  if (state.applicantReady && state.staffReady) {
+    state.authReady = true;
+    window.__sapevStage = "ready";
+    resolveReady(state);
+  }
+  notifyAuth();
+}
+
 async function ensureAdminBootstrap(user) {
-  const admRef = doc(db, "admins", user.uid);
+  const admRef = doc(staffDb, "admins", user.uid);
   const admSnap = await getDoc(admRef).catch(() => null);
   if (admSnap && admSnap.exists()) return true;
 
-  const lockRef = doc(db, "config", "admin_lock");
+  const lockRef = doc(staffDb, "config", "admin_lock");
   const lockSnap = await getDoc(lockRef).catch(() => null);
   if (lockSnap && lockSnap.exists()) {
     return lockSnap.data()?.ownerUid === user.uid;
   }
 
-  const batch = writeBatch(db);
+  const batch = writeBatch(staffDb);
   batch.set(lockRef, {
     ownerUid: user.uid,
     createdAt: serverTimestamp(),
@@ -439,57 +475,86 @@ async function ensureAdminBootstrap(user) {
 window.__sapevStage = "waiting-auth";
 const authFallbackTimer = setTimeout(() => {
   if (!state.authReady) {
+    state.applicantReady = true;
+    state.staffReady = true;
     state.authReady = true;
     window.__sapevStage = "ready-fallback";
     resolveReady(state);
     notifyAuth();
   }
-}, 4000);
+}, 4500);
 
 const withTimeout = (promise, ms, fallback) =>
   Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(fallback), ms))]);
 
-onAuthStateChanged(auth, async (user) => {
-  clearTimeout(authFallbackTimer);
-  clearList(activeUnsubs);
-  clearList(detailUnsubs);
-  clearList(rhUnsubs);
-  state.user = user;
-  window.__sapevStage = "resolving-role";
-  const defaultRole = {
-    isAdmin: false,
-    isStaff: false,
-    inactiveStaff: false,
-    staffCup: "",
-    email: user?.email?.toLowerCase() || "",
-    uid: user?.uid || "",
-    isInternal: isInternalAuthEmail(user?.email || ""),
-  };
-  try {
-    state.role = await withTimeout(resolveUserRole(user), 4000, defaultRole);
-  } catch (_e) {
-    state.role = defaultRole;
+onAuthStateChanged(applicantAuth, async (user) => {
+  clearList(ownListUnsubs);
+  clearList(ownDetailUnsubs);
+  if (user && isInternalAuthEmail(user.email || "")) {
+    // Nunca permitir que una cuenta interna (RR. HH. / C1-ADMIN) quede abierta en la sesion de voluntario.
+    state.applicantUser = null;
+    await fbSignOut(applicantAuth).catch(() => {});
+  } else {
+    state.applicantUser = user || null;
   }
-  state.authReady = true;
-  window.__sapevStage = "ready";
-  resolveReady(state);
-  notifyAuth();
+  if (state.applicantReady && state.staffReady) clearTimeout(authFallbackTimer);
+  markAuthPartReady("applicant");
+});
+
+onAuthStateChanged(staffAuth, async (user) => {
+  if (isStaffSigningIn) return;
+  clearList(staffListUnsubs);
+  clearList(staffDetailUnsubs);
+  clearList(rhUnsubs);
+  if (!user) {
+    state.staffUser = null;
+    state.staffRole = { ...EMPTY_STAFF_ROLE };
+    markAuthPartReady("staff");
+    return;
+  }
+  if (!isInternalAuthEmail(user.email || "")) {
+    state.staffUser = null;
+    state.staffRole = { ...EMPTY_STAFF_ROLE };
+    await fbSignOut(staffAuth).catch(() => {});
+    markAuthPartReady("staff");
+    return;
+  }
+  const role = await withTimeout(
+    resolveStaffRole(user),
+    4000,
+    { ...EMPTY_STAFF_ROLE, email: user.email?.toLowerCase() || "", uid: user.uid, isInternal: true }
+  );
+  if (!role.isStaff) {
+    state.staffUser = null;
+    state.staffRole = { ...EMPTY_STAFF_ROLE };
+    await fbSignOut(staffAuth).catch(() => {});
+  } else {
+    state.staffUser = user;
+    state.staffRole = role;
+  }
+  if (state.applicantReady && state.staffReady) clearTimeout(authFallbackTimer);
+  markAuthPartReady("staff");
 });
 
 export const SapevCloud = {
   ready: readyPromise,
   getState: () => state,
-  getUser: () => state.user,
-  getRole: () => state.role,
+  getApplicantUser: () => state.applicantUser,
+  getStaffUser: () => state.staffUser,
+  getStaffRole: () => state.staffRole,
+  // Compat helpers
+  getUser: () => state.staffUser || state.applicantUser,
+  getRole: () => state.staffRole,
   isReady: () => state.authReady,
   getConvocatoria: () => state.convocatoria,
   defaultClosedMessage: DEFAULT_CLOSED_MESSAGE,
+  resetContactEmail: RESET_CONTACT_EMAIL,
   friendlyAuthError,
   sha256Hex,
 
   onAuthChange(cb) {
     authCallbacks.push(cb);
-    if (state.authReady) cb(state);
+    if (state.authReady || state.applicantReady || state.staffReady) cb(state);
     return () => {
       authCallbacks = authCallbacks.filter((x) => x !== cb);
     };
@@ -497,7 +562,7 @@ export const SapevCloud = {
 
   subscribeConvocatoria(onUpdate) {
     return onSnapshot(
-      doc(db, "config", "convocatoria"),
+      doc(applicantDb, "config", "convocatoria"),
       (snap) => {
         if (snap.exists()) {
           const d = snap.data() || {};
@@ -522,11 +587,13 @@ export const SapevCloud = {
   },
 
   async setConvocatoria(applicationsOpen, closedMessageRaw) {
-    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede abrir o cerrar las postulaciones.");
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede abrir o cerrar las postulaciones.");
+    }
     const msg = clip(String(closedMessageRaw || DEFAULT_CLOSED_MESSAGE).trim() || DEFAULT_CLOSED_MESSAGE, 1000);
     const path = "config/convocatoria";
     try {
-      await setDoc(doc(db, "config", "convocatoria"), {
+      await setDoc(doc(staffDb, "config", "convocatoria"), {
         applicationsOpen: Boolean(applicationsOpen),
         closedMessage: msg,
         updatedAt: serverTimestamp(),
@@ -534,96 +601,108 @@ export const SapevCloud = {
       state.convocatoria = { applicationsOpen: Boolean(applicationsOpen), closedMessage: msg };
       return state.convocatoria;
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, path);
+      handleFirestoreError(err, OperationType.WRITE, path, staffAuth);
     }
   },
 
+  // ---- Sesion exclusiva de Direccion de RR. HH. / C1-ADMIN (solo por Clave) ----
   async signInWithClave(claveRaw) {
     const clave = String(claveRaw || "").trim();
     if (!clave) throw new Error("Ingresá tu clave de acceso.");
     const keyHash = await sha256Hex(clave);
+    isStaffSigningIn = true;
 
-    if (keyHash === ADMIN_KEY_HASH) {
-      let user = null;
+    try {
+      if (keyHash === ADMIN_KEY_HASH) {
+        let user = null;
+        try {
+          const res = await signInWithEmailAndPassword(staffAuth, ADMIN_AUTH_EMAIL, clave);
+          user = res.user;
+        } catch (err) {
+          const code = err && err.code ? err.code : "";
+          if (code === "auth/operation-not-allowed") {
+            throw new Error(friendlyAuthError(err));
+          }
+          if (code === "auth/user-not-found" || code === "auth/invalid-credential") {
+            try {
+              const res = await createUserWithEmailAndPassword(staffAuth, ADMIN_AUTH_EMAIL, clave);
+              user = res.user;
+            } catch (createErr) {
+              if (createErr && createErr.code === "auth/email-already-in-use") {
+                throw new Error("No se pudo validar la clave de Administrador C1.");
+              }
+              throw new Error(friendlyAuthError(createErr));
+            }
+          } else {
+            throw new Error(friendlyAuthError(err));
+          }
+        }
+
+        try {
+          const ok = await ensureAdminBootstrap(user);
+          if (!ok) {
+            await fbSignOut(staffAuth);
+            throw new Error("El rol de Administrador C1 ya está vinculado a otra cuenta.");
+          }
+        } catch (bootErr) {
+          await fbSignOut(staffAuth);
+          throw bootErr instanceof Error ? bootErr : new Error("No se pudo inicializar el acceso de Administrador C1.");
+        }
+
+        state.staffUser = user;
+        state.staffRole = await resolveStaffRole(user);
+        state.staffReady = true;
+        state.authReady = state.applicantReady && state.staffReady;
+        notifyAuth();
+        return state;
+      }
+
+      const staffEmail = staffAuthEmailFromHash(keyHash);
+      let res;
       try {
-        const res = await signInWithEmailAndPassword(auth, ADMIN_AUTH_EMAIL, clave);
-        user = res.user;
+        res = await signInWithEmailAndPassword(staffAuth, staffEmail, clave);
       } catch (err) {
         const code = err && err.code ? err.code : "";
         if (code === "auth/operation-not-allowed") {
           throw new Error(friendlyAuthError(err));
         }
-        if (code === "auth/user-not-found" || code === "auth/invalid-credential") {
-          try {
-            const res = await createUserWithEmailAndPassword(auth, ADMIN_AUTH_EMAIL, clave);
-            user = res.user;
-          } catch (createErr) {
-            if (createErr && createErr.code === "auth/email-already-in-use") {
-              throw new Error("No se pudo validar la clave de Administrador C1.");
-            }
-            throw new Error(friendlyAuthError(createErr));
-          }
-        } else {
-          throw new Error(friendlyAuthError(err));
+        if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password") {
+          throw new Error("Clave incorrecta o dada de baja.");
         }
-      }
-
-      try {
-        const ok = await ensureAdminBootstrap(user);
-        if (!ok) {
-          await fbSignOut(auth);
-          throw new Error("El rol de Administrador C1 ya está vinculado a otra cuenta.");
-        }
-      } catch (bootErr) {
-        await fbSignOut(auth);
-        throw bootErr instanceof Error ? bootErr : new Error("No se pudo inicializar el acceso de Administrador C1.");
-      }
-
-      state.user = user;
-      state.role = await resolveUserRole(user);
-      state.authReady = true;
-      notifyAuth();
-      return state;
-    }
-
-    const staffEmail = staffAuthEmailFromHash(keyHash);
-    let res;
-    try {
-      res = await signInWithEmailAndPassword(auth, staffEmail, clave);
-    } catch (err) {
-      const code = err && err.code ? err.code : "";
-      if (code === "auth/operation-not-allowed") {
         throw new Error(friendlyAuthError(err));
       }
-      if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password") {
-        throw new Error("Clave incorrecta o dada de baja.");
+
+      const role = await resolveStaffRole(res.user);
+      if (!role.isStaff) {
+        await fbSignOut(staffAuth);
+        throw new Error(role.inactiveStaff ? "Tu clave de acceso fue dada de baja por el Administrador C1." : "Clave incorrecta o dada de baja.");
       }
-      throw new Error(friendlyAuthError(err));
-    }
 
-    const role = await resolveUserRole(res.user);
-    if (!role.isStaff) {
-      await fbSignOut(auth);
-      throw new Error(role.inactiveStaff ? "Tu clave de acceso fue dada de baja por el Administrador C1." : "Clave incorrecta o dada de baja.");
+      state.staffUser = res.user;
+      state.staffRole = role;
+      state.staffReady = true;
+      state.authReady = state.applicantReady && state.staffReady;
+      notifyAuth();
+      return state;
+    } finally {
+      isStaffSigningIn = false;
     }
-
-    state.user = res.user;
-    state.role = role;
-    state.authReady = true;
-    notifyAuth();
-    return state;
   },
 
+  // ---- Sesion exclusiva de Postularme / Seguir mi postulacion / Mi perfil ----
   async signInApplicant(emailRaw, passwordRaw) {
     const email = String(emailRaw || "").trim().toLowerCase();
     const password = String(passwordRaw || "");
     if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Ingresá un correo electrónico válido.");
     if (!password) throw new Error("Ingresá tu contraseña.");
+    if (isInternalAuthEmail(email)) {
+      throw new Error("Esta cuenta es de acceso interno. Ingresá en «Dirección de RR. HH.» con tu clave de acceso.");
+    }
     try {
-      const res = await signInWithEmailAndPassword(auth, email, password);
-      state.user = res.user;
-      state.role = await resolveUserRole(res.user);
-      state.authReady = true;
+      const res = await signInWithEmailAndPassword(applicantAuth, email, password);
+      state.applicantUser = res.user;
+      state.applicantReady = true;
+      state.authReady = state.applicantReady && state.staffReady;
       notifyAuth();
       return state;
     } catch (err) {
@@ -636,25 +715,28 @@ export const SapevCloud = {
     const password = String(passwordRaw || "");
     if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Ingresá un correo electrónico válido.");
     if (password.length < 8) throw new Error("La contraseña debe tener al menos 8 caracteres.");
+    if (isInternalAuthEmail(email)) {
+      throw new Error("Este correo está reservado para el sistema interno.");
+    }
     try {
-      const res = await createUserWithEmailAndPassword(auth, email, password);
-      state.user = res.user;
-      state.role = await resolveUserRole(res.user);
-      state.authReady = true;
+      const res = await createUserWithEmailAndPassword(applicantAuth, email, password);
+      state.applicantUser = res.user;
+      state.applicantReady = true;
+      state.authReady = state.applicantReady && state.staffReady;
       notifyAuth();
       return state;
     } catch (err) {
       if (err && err.code === "auth/email-already-in-use") {
         try {
-          const res = await signInWithEmailAndPassword(auth, email, password);
-          state.user = res.user;
-          state.role = await resolveUserRole(res.user);
-          state.authReady = true;
+          const res = await signInWithEmailAndPassword(applicantAuth, email, password);
+          state.applicantUser = res.user;
+          state.applicantReady = true;
+          state.authReady = state.applicantReady && state.staffReady;
           notifyAuth();
           return state;
         } catch (signErr) {
           if (signErr && (signErr.code === "auth/invalid-credential" || signErr.code === "auth/wrong-password")) {
-            throw new Error("Ya existe una cuenta con ese correo. Ingresá la contraseña correcta o restablecela en «Seguir mi postulación».");
+            throw new Error(`Ya existe una cuenta con ese correo. Ingresá la contraseña correcta o solicitá el restablecimiento a ${RESET_CONTACT_EMAIL}.`);
           }
           throw new Error(friendlyAuthError(signErr));
         }
@@ -663,21 +745,33 @@ export const SapevCloud = {
     }
   },
 
+  // Solo el Administrador C1 puede enviar un enlace de restablecimiento de contrasena
   async sendPasswordReset(emailRaw) {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error(`Solo el Administrador C1 puede restablecer contraseñas. Escribí a ${RESET_CONTACT_EMAIL}.`);
+    }
     const email = String(emailRaw || "").trim().toLowerCase();
-    if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Ingresá tu correo electrónico para recuperar la contraseña.");
+    if (!/\S+@\S+\.\S+/.test(email)) throw new Error("El correo electrónico de la cuenta no es válido.");
+    if (isInternalAuthEmail(email)) {
+      throw new Error("Las claves de RR. HH. se renuevan dando de baja la clave anterior y creando una nueva.");
+    }
     try {
-      await sendPasswordResetEmail(auth, email);
+      await sendPasswordResetEmail(applicantAuth, email);
     } catch (err) {
       throw new Error(friendlyAuthError(err));
     }
   },
 
   async linkLegacyApplicantAccount(appCode, emailRaw, tempPasswordRaw) {
-    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede vincular cuentas.");
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede vincular cuentas.");
+    }
     const email = String(emailRaw || "").trim().toLowerCase();
     const password = String(tempPasswordRaw || "").trim();
     if (!/\S+@\S+\.\S+/.test(email)) throw new Error("Correo electrónico inválido.");
+    if (isInternalAuthEmail(email)) {
+      throw new Error("Este correo está reservado para el sistema interno.");
+    }
     if (password.length < 8) throw new Error("La contraseña inicial debe tener al menos 8 caracteres.");
 
     const secApp = initializeApp(cfg, `volCreator_${Date.now()}`);
@@ -688,7 +782,7 @@ export const SapevCloud = {
       newUid = cred.user.uid;
     } catch (err) {
       if (err && err.code === "auth/email-already-in-use") {
-        throw new Error("Ya existe una cuenta con ese correo electrónico. El postulante puede ingresar con su contraseña o usar «Olvidé mi contraseña».");
+        throw new Error("Ya existe una cuenta con ese correo electrónico. El postulante puede ingresar con su contraseña o podés enviarle un enlace de restablecimiento desde este panel.");
       }
       throw new Error(friendlyAuthError(err));
     } finally {
@@ -698,50 +792,75 @@ export const SapevCloud = {
 
     const path = `applications/${appCode}`;
     try {
-      await updateDoc(doc(db, "applications", appCode), {
+      await updateDoc(doc(staffDb, "applications", appCode), {
         ownerUid: newUid,
         ownerEmail: email,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      handleFirestoreError(err, OperationType.UPDATE, path, staffAuth);
     }
     return newUid;
   },
 
-  async signOut() {
-    clearList(activeUnsubs);
-    clearList(detailUnsubs);
+  async signOutApplicant() {
+    clearList(ownListUnsubs);
+    clearList(ownDetailUnsubs);
+    state.applicantUser = null;
+    await fbSignOut(applicantAuth);
+    notifyAuth();
+  },
+
+  async signOutStaff() {
+    clearList(staffListUnsubs);
+    clearList(staffDetailUnsubs);
     clearList(rhUnsubs);
-    await fbSignOut(auth);
+    state.staffUser = null;
+    state.staffRole = { ...EMPTY_STAFF_ROLE };
+    await fbSignOut(staffAuth);
+    notifyAuth();
+  },
+
+  async signOut() {
+    await Promise.allSettled([this.signOutApplicant(), this.signOutStaff()]);
   },
 
   async refreshRole() {
-    if (!auth.currentUser) return state.role;
-    state.role = await resolveUserRole(auth.currentUser);
+    if (!staffAuth.currentUser) return state.staffRole;
+    state.staffRole = await resolveStaffRole(staffAuth.currentUser);
     notifyAuth();
-    return state.role;
+    return state.staffRole;
+  },
+
+  clearApplicantSubscriptions() {
+    clearList(ownListUnsubs);
+    clearList(ownDetailUnsubs);
+  },
+
+  clearApplicantDetailSubscriptions() {
+    clearList(ownDetailUnsubs);
+  },
+
+  clearStaffSubscriptions() {
+    clearList(staffListUnsubs);
+    clearList(staffDetailUnsubs);
+    clearList(rhUnsubs);
+  },
+
+  clearStaffDetailSubscriptions() {
+    clearList(staffDetailUnsubs);
   },
 
   clearSubscriptions() {
-    clearList(activeUnsubs);
-    clearList(detailUnsubs);
-    clearList(rhUnsubs);
-  },
-
-  clearDetailSubscriptions() {
-    clearList(detailUnsubs);
-  },
-
-  clearRhSubscriptions() {
-    clearList(rhUnsubs);
+    this.clearApplicantSubscriptions();
+    this.clearStaffSubscriptions();
   },
 
   subscribeStaffApplications(onUpdate, onError) {
-    clearList(activeUnsubs);
-    if (!state.role.isStaff) return;
+    clearList(staffListUnsubs);
+    if (!state.staffRole.isStaff || !state.staffUser) return;
     const path = "applications";
-    const q = query(collection(db, path), limit(200));
+    const q = query(collection(staffDb, path), limit(200));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -750,15 +869,15 @@ export const SapevCloud = {
       },
       (err) => {
         if (onError) onError(err);
-        handleFirestoreError(err, OperationType.LIST, path);
+        handleFirestoreError(err, OperationType.LIST, path, staffAuth);
       }
     );
-    activeUnsubs.push(unsub);
+    staffListUnsubs.push(unsub);
   },
 
   subscribeOwnApplications(onUpdate, onError) {
-    clearList(activeUnsubs);
-    const user = auth.currentUser;
+    clearList(ownListUnsubs);
+    const user = applicantAuth.currentUser;
     if (!user) return;
     const emailLower = user.email ? user.email.toLowerCase() : "";
     const byUid = new Map();
@@ -771,7 +890,7 @@ export const SapevCloud = {
       if (user.emailVerified && emailLower) {
         for (const item of list) {
           if (!item.ownerUid && item.ownerEmail === emailLower) {
-            updateDoc(doc(db, "applications", item.code), {
+            updateDoc(doc(applicantDb, "applications", item.code), {
               ownerUid: user.uid,
               updatedAt: serverTimestamp(),
             }).catch(() => {});
@@ -780,8 +899,8 @@ export const SapevCloud = {
       }
     };
 
-    const q1 = query(collection(db, "applications"), where("ownerUid", "==", user.uid), limit(50));
-    activeUnsubs.push(
+    const q1 = query(collection(applicantDb, "applications"), where("ownerUid", "==", user.uid), limit(50));
+    ownListUnsubs.push(
       onSnapshot(
         q1,
         (snap) => {
@@ -794,14 +913,14 @@ export const SapevCloud = {
         },
         (err) => {
           if (onError) onError(err);
-          handleFirestoreError(err, OperationType.LIST, "applications");
+          handleFirestoreError(err, OperationType.LIST, "applications", applicantAuth);
         }
       )
     );
 
     if (user.emailVerified && emailLower) {
-      const q2 = query(collection(db, "applications"), where("ownerEmail", "==", emailLower), limit(50));
-      activeUnsubs.push(
+      const q2 = query(collection(applicantDb, "applications"), where("ownerEmail", "==", emailLower), limit(50));
+      ownListUnsubs.push(
         onSnapshot(
           q2,
           (snap) => {
@@ -814,74 +933,91 @@ export const SapevCloud = {
           },
           (err) => {
             if (onError) onError(err);
-            handleFirestoreError(err, OperationType.LIST, "applications");
+            handleFirestoreError(err, OperationType.LIST, "applications", applicantAuth);
           }
         )
       );
     }
   },
 
-  subscribeAppDetails(code, includeInternalNotes, onUpdate) {
-    clearList(detailUnsubs);
-    if (!code || !auth.currentUser) return;
+  subscribeApplicantAppDetails(code, onUpdate) {
+    clearList(ownDetailUnsubs);
+    if (!code || !applicantAuth.currentUser) return;
     const base = `applications/${code}`;
     const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [] };
-
     const push = () => onUpdate({ ...snapData });
 
-    detailUnsubs.push(
+    ownDetailUnsubs.push(
       onSnapshot(
-        query(collection(db, `${base}/messages`), orderBy("at", "asc"), limit(200)),
-        (s) => {
-          snapData.msgs = s.docs.map((d) => d.data());
-          push();
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/messages`)
+        query(collection(applicantDb, `${base}/messages`), orderBy("at", "asc"), limit(200)),
+        (s) => { snapData.msgs = s.docs.map((d) => d.data()); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/messages`, applicantAuth)
       )
     );
-
-    detailUnsubs.push(
+    ownDetailUnsubs.push(
       onSnapshot(
-        query(collection(db, `${base}/history`), orderBy("at", "asc"), limit(100)),
-        (s) => {
-          snapData.hist = s.docs.map((d) => [d.data().at || 0, d.data().t || ""]);
-          push();
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/history`)
+        query(collection(applicantDb, `${base}/history`), orderBy("at", "asc"), limit(100)),
+        (s) => { snapData.hist = s.docs.map((d) => [d.data().at || 0, d.data().t || ""]); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/history`, applicantAuth)
       )
     );
-
-    detailUnsubs.push(
+    ownDetailUnsubs.push(
       onSnapshot(
-        query(collection(db, `${base}/sanctions`), orderBy("at", "asc"), limit(100)),
-        (s) => {
-          snapData.san = s.docs.map((d) => ({ ...d.data(), id: d.id }));
-          push();
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/sanctions`)
+        query(collection(applicantDb, `${base}/sanctions`), orderBy("at", "asc"), limit(100)),
+        (s) => { snapData.san = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/sanctions`, applicantAuth)
       )
     );
-
-    detailUnsubs.push(
+    ownDetailUnsubs.push(
       onSnapshot(
-        query(collection(db, `${base}/certifications`), orderBy("at", "asc"), limit(100)),
-        (s) => {
-          snapData.cert = s.docs.map((d) => ({ ...d.data(), id: d.id }));
-          push();
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/certifications`)
+        query(collection(applicantDb, `${base}/certifications`), orderBy("at", "asc"), limit(100)),
+        (s) => { snapData.cert = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/certifications`, applicantAuth)
       )
     );
+  },
 
-    if (includeInternalNotes && state.role.isStaff) {
-      detailUnsubs.push(
+  subscribeStaffAppDetails(code, includeInternalNotes, onUpdate) {
+    clearList(staffDetailUnsubs);
+    if (!code || !staffAuth.currentUser || !state.staffRole.isStaff) return;
+    const base = `applications/${code}`;
+    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [] };
+    const push = () => onUpdate({ ...snapData });
+
+    staffDetailUnsubs.push(
+      onSnapshot(
+        query(collection(staffDb, `${base}/messages`), orderBy("at", "asc"), limit(200)),
+        (s) => { snapData.msgs = s.docs.map((d) => d.data()); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/messages`, staffAuth)
+      )
+    );
+    staffDetailUnsubs.push(
+      onSnapshot(
+        query(collection(staffDb, `${base}/history`), orderBy("at", "asc"), limit(100)),
+        (s) => { snapData.hist = s.docs.map((d) => [d.data().at || 0, d.data().t || ""]); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/history`, staffAuth)
+      )
+    );
+    staffDetailUnsubs.push(
+      onSnapshot(
+        query(collection(staffDb, `${base}/sanctions`), orderBy("at", "asc"), limit(100)),
+        (s) => { snapData.san = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/sanctions`, staffAuth)
+      )
+    );
+    staffDetailUnsubs.push(
+      onSnapshot(
+        query(collection(staffDb, `${base}/certifications`), orderBy("at", "asc"), limit(100)),
+        (s) => { snapData.cert = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        (err) => handleFirestoreError(err, OperationType.LIST, `${base}/certifications`, staffAuth)
+      )
+    );
+    if (includeInternalNotes) {
+      staffDetailUnsubs.push(
         onSnapshot(
-          query(collection(db, `${base}/internal_notes`), orderBy("at", "asc"), limit(100)),
-          (s) => {
-            snapData.hh = s.docs.map((d) => d.data());
-            push();
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, `${base}/internal_notes`)
+          query(collection(staffDb, `${base}/internal_notes`), orderBy("at", "asc"), limit(100)),
+          (s) => { snapData.hh = s.docs.map((d) => d.data()); push(); },
+          (err) => handleFirestoreError(err, OperationType.LIST, `${base}/internal_notes`, staffAuth)
         )
       );
     }
@@ -889,41 +1025,41 @@ export const SapevCloud = {
 
   subscribeRhWorkspace({ onStaff, onChat, onAudit }) {
     clearList(rhUnsubs);
-    if (!state.role.isStaff) return;
+    if (!state.staffRole.isStaff || !state.staffUser) return;
 
     rhUnsubs.push(
       onSnapshot(
-        query(collection(db, "rh_chat"), orderBy("at", "asc"), limit(150)),
+        query(collection(staffDb, "rh_chat"), orderBy("at", "asc"), limit(150)),
         (s) => onChat(s.docs.map((d) => d.data())),
-        (err) => handleFirestoreError(err, OperationType.LIST, "rh_chat")
+        (err) => handleFirestoreError(err, OperationType.LIST, "rh_chat", staffAuth)
       )
     );
 
     rhUnsubs.push(
       onSnapshot(
-        query(collection(db, "audit_logs"), orderBy("at", "desc"), limit(60)),
+        query(collection(staffDb, "audit_logs"), orderBy("at", "desc"), limit(60)),
         (s) => onAudit(s.docs.map((d) => [d.data().at || 0, d.data().u || "", d.data().code || "", d.data().t || ""])),
-        (err) => handleFirestoreError(err, OperationType.LIST, "audit_logs")
+        (err) => handleFirestoreError(err, OperationType.LIST, "audit_logs", staffAuth)
       )
     );
 
-    if (state.role.isAdmin) {
+    if (state.staffRole.isAdmin) {
       rhUnsubs.push(
         onSnapshot(
-          query(collection(db, "staff_uids"), limit(100)),
+          query(collection(staffDb, "staff_uids"), limit(100)),
           (s) => onStaff(s.docs.map((d) => d.data())),
-          (err) => handleFirestoreError(err, OperationType.LIST, "staff_uids")
+          (err) => handleFirestoreError(err, OperationType.LIST, "staff_uids", staffAuth)
         )
       );
     }
   },
 
   async createApplication(appObj, pendingFilesMap = {}) {
-    const user = auth.currentUser;
+    const user = applicantAuth.currentUser;
     if (!user || !user.email) {
       throw new Error("Creá tu cuenta o iniciá sesión antes de enviar tu postulación.");
     }
-    if (!state.role.isAdmin && state.convocatoria && state.convocatoria.applicationsOpen === false) {
+    if (state.convocatoria && state.convocatoria.applicationsOpen === false) {
       throw new Error(state.convocatoria.closedMessage || DEFAULT_CLOSED_MESSAGE);
     }
     const path = `applications/${appObj.code}`;
@@ -934,23 +1070,24 @@ export const SapevCloud = {
     payload.cup = "";
     payload.et = ["P", "P", "P"];
     try {
-      await setDoc(doc(db, "applications", appObj.code), payload);
+      await setDoc(doc(applicantDb, "applications", appObj.code), payload);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, applicantAuth);
     }
 
-    await this.addHistory(appObj.code, "Postulación recibida");
+    await this.addHistory(appObj.code, "Postulación recibida", "applicant");
 
     const fileEntries = Object.entries(pendingFilesMap || {});
     if (fileEntries.length) {
       for (const [k, fileBlob] of fileEntries) {
-        await this.uploadFile(appObj.code, k, fileBlob);
+        await this.uploadFile(appObj.code, k, fileBlob, false, "applicant");
       }
     }
     return appObj.code;
   },
 
-  async updateApplicationFields(code, appObj, patchKeys) {
+  async updateApplicationFields(code, appObj, patchKeys, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
     const path = `applications/${code}`;
     const clean = toAppPayload(appObj, appObj.ownerUid, appObj.ownerEmail, false);
     const patch = { updatedAt: serverTimestamp() };
@@ -960,34 +1097,36 @@ export const SapevCloud = {
     try {
       await updateDoc(doc(db, "applications", code), patch);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      handleFirestoreError(err, OperationType.UPDATE, path, auth);
     }
   },
 
   async deleteApplication(code) {
+    if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede eliminar postulaciones.");
     const path = `applications/${code}`;
     try {
       for (const sub of ["messages", "history", "sanctions", "certifications", "internal_notes"]) {
-        const snap = await getDocs(query(collection(db, `${path}/${sub}`), limit(200)));
+        const snap = await getDocs(query(collection(staffDb, `${path}/${sub}`), limit(200)));
         for (const d of snap.docs) {
           await deleteDoc(d.ref).catch(() => {});
         }
       }
-      const filesSnap = await getDocs(query(collection(db, `${path}/files`), limit(50)));
+      const filesSnap = await getDocs(query(collection(staffDb, `${path}/files`), limit(50)));
       for (const fd of filesSnap.docs) {
-        const chSnap = await getDocs(query(collection(db, `${path}/files/${fd.id}/chunks`), limit(MAX_CHUNKS)));
+        const chSnap = await getDocs(query(collection(staffDb, `${path}/files/${fd.id}/chunks`), limit(MAX_CHUNKS)));
         for (const cd of chSnap.docs) {
           await deleteDoc(cd.ref).catch(() => {});
         }
         await deleteDoc(fd.ref).catch(() => {});
       }
-      await deleteDoc(doc(db, "applications", code));
+      await deleteDoc(doc(staffDb, "applications", code));
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
     }
   },
 
-  async addMessage(code, w, text, senderLabel) {
+  async addMessage(code, w, text, senderLabel, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
     if (!user) throw new Error("Iniciá sesión para enviar mensajes.");
     const cleanText = clip(String(text || "").trim(), 2000);
@@ -1004,11 +1143,12 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
     }
   },
 
-  async addHistory(code, text) {
+  async addHistory(code, text, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
     if (!user) return;
     const cleanText = clip(String(text || "").trim(), 500);
@@ -1023,17 +1163,17 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
     }
   },
 
   async addSanction(code, text, uLabel) {
-    const user = auth.currentUser;
-    if (!user) return;
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) return;
     const sanId = makeId("san");
     const path = `applications/${code}/sanctions/${sanId}`;
     try {
-      await setDoc(doc(db, "applications", code, "sanctions", sanId), {
+      await setDoc(doc(staffDb, "applications", code, "sanctions", sanId), {
         t: clip(text, 2000),
         at: Date.now(),
         u: clip(uLabel, 200),
@@ -1041,26 +1181,26 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
     }
   },
 
   async addCertification(code, text, uLabel, fileObj) {
-    const user = auth.currentUser;
-    if (!user) return;
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) return;
     let fileId = "";
     let name = "";
     let type = "";
     if (fileObj) {
       fileId = makeId("certf");
-      const meta = await this.uploadFile(code, fileId, fileObj, true);
+      const meta = await this.uploadFile(code, fileId, fileObj, true, "staff");
       name = meta.name;
       type = meta.type;
     }
     const certId = makeId("cert");
     const path = `applications/${code}/certifications/${certId}`;
     try {
-      await setDoc(doc(db, "applications", code, "certifications", certId), {
+      await setDoc(doc(staffDb, "applications", code, "certifications", certId), {
         t: clip(text || name, 2000),
         at: Date.now(),
         u: clip(uLabel, 200),
@@ -1071,48 +1211,48 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
     }
   },
 
   async deleteSanction(code, sanId) {
-    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede eliminar sanciones.");
+    if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede eliminar sanciones.");
     if (!code || !sanId) throw new Error("Identificador de sanción inválido.");
     const path = `applications/${code}/sanctions/${sanId}`;
     try {
-      await deleteDoc(doc(db, "applications", code, "sanctions", sanId));
+      await deleteDoc(doc(staffDb, "applications", code, "sanctions", sanId));
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
     }
   },
 
   async deleteCertification(code, certId, fileId) {
-    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede eliminar certificaciones.");
+    if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede eliminar certificaciones.");
     if (!code || !certId) throw new Error("Identificador de certificación inválido.");
     const path = `applications/${code}/certifications/${certId}`;
     try {
       if (fileId) {
-        const chSnap = await getDocs(query(collection(db, `applications/${code}/files/${fileId}/chunks`), limit(MAX_CHUNKS))).catch(() => null);
+        const chSnap = await getDocs(query(collection(staffDb, `applications/${code}/files/${fileId}/chunks`), limit(MAX_CHUNKS))).catch(() => null);
         if (chSnap) {
           for (const cd of chSnap.docs) {
             await deleteDoc(cd.ref).catch(() => {});
           }
         }
-        await deleteDoc(doc(db, "applications", code, "files", fileId)).catch(() => {});
+        await deleteDoc(doc(staffDb, "applications", code, "files", fileId)).catch(() => {});
       }
-      await deleteDoc(doc(db, "applications", code, "certifications", certId));
+      await deleteDoc(doc(staffDb, "applications", code, "certifications", certId));
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
     }
   },
 
   async addInternalNote(code, text, uLabel) {
-    const user = auth.currentUser;
-    if (!user) return;
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) return;
     const noteId = makeId("hh");
     const path = `applications/${code}/internal_notes/${noteId}`;
     try {
-      await setDoc(doc(db, "applications", code, "internal_notes", noteId), {
+      await setDoc(doc(staffDb, "applications", code, "internal_notes", noteId), {
         t: clip(text, 2000),
         at: Date.now(),
         u: clip(uLabel, 200),
@@ -1120,19 +1260,19 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
     }
   },
 
   async addRhChat(text, uLabel) {
-    const user = auth.currentUser;
-    if (!user) return;
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) return;
     const cleanText = clip(String(text || "").trim(), 2000);
     if (!cleanText) return;
     const msgId = makeId("rh");
     const path = `rh_chat/${msgId}`;
     try {
-      await setDoc(doc(db, "rh_chat", msgId), {
+      await setDoc(doc(staffDb, "rh_chat", msgId), {
         u: clip(uLabel, 200),
         t: cleanText,
         senderUid: user.uid,
@@ -1140,17 +1280,17 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
     }
   },
 
   async addAuditLog(uLabel, code, text) {
-    const user = auth.currentUser;
-    if (!user) return;
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) return;
     const logId = makeId("aud");
     const path = `audit_logs/${logId}`;
     try {
-      await setDoc(doc(db, "audit_logs", logId), {
+      await setDoc(doc(staffDb, "audit_logs", logId), {
         at: Date.now(),
         u: clip(uLabel, 200),
         code: clip(code || "-", 40),
@@ -1159,13 +1299,13 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
     }
   },
 
   async createStaffMemberByKey(claveRaw, cup, code, addedByCup) {
-    const user = auth.currentUser;
-    if (!user || !state.role.isAdmin) throw new Error("Solo el Administrador C1 puede otorgar accesos de RR. HH.");
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isAdmin) throw new Error("Solo el Administrador C1 puede otorgar accesos de RR. HH.");
     const clave = String(claveRaw || "").trim();
     const label = String(cup || "").trim();
     if (clave.length < 8) throw new Error("La clave de acceso debe tener al menos 8 caracteres.");
@@ -1195,7 +1335,7 @@ export const SapevCloud = {
 
     const path = `staff_uids/${newUid}`;
     try {
-      await setDoc(doc(db, "staff_uids", newUid), {
+      await setDoc(doc(staffDb, "staff_uids", newUid), {
         uid: newUid,
         authEmail,
         keyHash,
@@ -1208,26 +1348,28 @@ export const SapevCloud = {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
     }
     return newUid;
   },
 
   async toggleStaffMember(uid, active) {
+    if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede gestionar claves de RR. HH.");
     const cleanUid = String(uid || "").trim();
     if (!cleanUid) throw new Error("ID de miembro inválido.");
     const path = `staff_uids/${cleanUid}`;
     try {
-      await updateDoc(doc(db, "staff_uids", cleanUid), {
+      await updateDoc(doc(staffDb, "staff_uids", cleanUid), {
         active: Boolean(active),
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      handleFirestoreError(err, OperationType.UPDATE, path, staffAuth);
     }
   },
 
-  async uploadFile(code, keyOrId, fileObj, isExactId = false) {
+  async uploadFile(code, keyOrId, fileObj, isExactId = false, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
     if (!user || !fileObj) return null;
     const processed = await compressImageIfNeeded(fileObj);
@@ -1265,11 +1407,12 @@ export const SapevCloud = {
         size: Math.min(Number(processed.size) || 0, 2621440),
       };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, filePath);
+      handleFirestoreError(err, OperationType.WRITE, filePath, auth);
     }
   },
 
-  async downloadFileBlob(code, fileId) {
+  async downloadFileBlob(code, fileId, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
     if (!code || !fileId) return null;
     const base = `applications/${code}/files/${fileId}`;
     try {
@@ -1282,30 +1425,32 @@ export const SapevCloud = {
       if (!dataUrl) return null;
       return dataUrlToBlob(dataUrl);
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, base);
+      handleFirestoreError(err, OperationType.GET, base, auth);
     }
   },
 
   async importLocalLegacyApps(localApps, localFilesReader) {
-    if (!state.role.isAdmin) throw new Error("Solo el Administrador C1 puede importar postulaciones.");
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede importar postulaciones.");
+    }
     let count = 0;
     for (const a of localApps || []) {
       if (!a || !/^SAPEV-[0-9]{4,10}$/.test(a.code || "")) continue;
-      const existingSnap = await getDoc(doc(db, "applications", a.code));
+      const existingSnap = await getDoc(doc(staffDb, "applications", a.code));
       if (existingSnap.exists()) continue;
 
       const ownerEmail = String(a.f?.mail || "").trim().toLowerCase();
       const payload = toAppPayload(a, "", ownerEmail, true);
-      await setDoc(doc(db, "applications", a.code), payload);
+      await setDoc(doc(staffDb, "applications", a.code), payload);
 
       for (const h of a.hist || []) {
-        if (Array.isArray(h) && h[1]) await this.addHistory(a.code, h[1]);
+        if (Array.isArray(h) && h[1]) await this.addHistory(a.code, h[1], "staff");
       }
       if (!a.hist || !a.hist.length) {
-        await this.addHistory(a.code, "Postulación importada a la nube");
+        await this.addHistory(a.code, "Postulación importada a la nube", "staff");
       }
       for (const m of a.msgs || []) {
-        if (m && m.t) await this.addMessage(a.code, m.w === "t" ? "t" : "u", m.t, m.w === "t" ? "RR. HH." : "Postulante");
+        if (m && m.t) await this.addMessage(a.code, m.w === "t" ? "t" : "u", m.t, m.w === "t" ? "RR. HH." : "Postulante", "staff");
       }
       for (const s of a.san || []) {
         if (s && s.t) await this.addSanction(a.code, s.t, s.u || "C1-ADMIN");
@@ -1322,20 +1467,20 @@ export const SapevCloud = {
             if (cblob) {
               certFileId = makeId("certf");
               const cFile = cblob instanceof File ? cblob : new File([cblob], certName, { type: certType || cblob.type || "application/octet-stream" });
-              const uploaded = await this.uploadFile(a.code, certFileId, cFile, true);
+              const uploaded = await this.uploadFile(a.code, certFileId, cFile, true, "staff");
               certName = uploaded.name;
               certType = uploaded.type;
             }
           } catch (_e) {}
         }
-        await setDoc(doc(db, "applications", a.code, "certifications", makeId("cert")), {
+        await setDoc(doc(staffDb, "applications", a.code, "certifications", makeId("cert")), {
           t: clip(c.t, 2000),
           at: Number(c.at) || Date.now(),
           u: clip(c.u || "C1-ADMIN", 200),
           name: clip(certName, 240),
           type: clip(certType, 120),
           fileId: clip(certFileId, 128),
-          actorUid: auth.currentUser.uid,
+          actorUid: staffAuth.currentUser.uid,
           createdAt: serverTimestamp(),
         });
       }
@@ -1350,7 +1495,7 @@ export const SapevCloud = {
               const name = a.f?.files?.[k]?.name || `${k}.bin`;
               const type = blob.type || a.f?.files?.[k]?.type || "application/octet-stream";
               const fileObj = blob instanceof File ? blob : new File([blob], name, { type });
-              await this.uploadFile(a.code, k, fileObj, false);
+              await this.uploadFile(a.code, k, fileObj, false, "staff");
             }
           } catch (_e) {}
         }
