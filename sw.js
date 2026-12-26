@@ -1,8 +1,9 @@
-const CACHE_NAME = "sapev-shell-v2";
+const CACHE_NAME = "sapev-shell-v3";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./sapev-geo.js",
+  "./sapev-flags.js",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
@@ -34,6 +35,7 @@ self.addEventListener("fetch", (event) => {
 
   const isStaticAsset =
     url.pathname.endsWith("/sapev-geo.js") ||
+    url.pathname.endsWith("/sapev-flags.js") ||
     url.pathname.endsWith(".png") ||
     url.pathname.endsWith(".webmanifest");
 

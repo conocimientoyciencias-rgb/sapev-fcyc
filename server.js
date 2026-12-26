@@ -32,6 +32,11 @@ app.get("/sapev-geo.js", (_req, res) => {
   res.sendFile(path.join(__dirname, "sapev-geo.js"));
 });
 
+app.get("/sapev-flags.js", (_req, res) => {
+  res.type("application/javascript").setHeader("Cache-Control", "public, max-age=604800");
+  res.sendFile(path.join(__dirname, "sapev-flags.js"));
+});
+
 app.get("/manifest.webmanifest", (_req, res) => {
   res.type("application/manifest+json").setHeader("Cache-Control", "public, max-age=3600");
   res.sendFile(path.join(__dirname, "manifest.webmanifest"));
