@@ -446,6 +446,70 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'description', 'status', 'priority', 'startDate', 'startTime', 'startedAt', 'endDate', 'endTime', 'finishedAt', 'notes', 'assignedBy', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['title', 'description', 'status', 'priority', 'startDate', 'startTime', 'startedAt', 'endDate', 'endTime', 'finishedAt', 'notes', 'assignedBy', 'actorUid', 'createdAt']) &&
+        isStrLen(data.title, 160) && data.title.size() >= 1 &&
+        isStrLen(data.description, 1200) &&
+        (data.status in ['iniciada', 'realizada_favor', 'realizada_contra']) &&
+        (data.priority in ['baja', 'media', 'alta']) &&
+        data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isStrLen(data.startTime, 10) &&
+        data.startedAt is number && data.startedAt >= 0 &&
+        data.endDate is string && (data.endDate == '' || data.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+        isStrLen(data.endTime, 10) &&
+        data.finishedAt is number && data.finishedAt >= 0 &&
+        isStrLen(data.notes, 600) &&
+        isStrLen(data.assignedBy, 200) &&
+        isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTaskUpdate(data) {
+      return isStrLen(data.title, 160) && data.title.size() >= 1 &&
+        isStrLen(data.description, 1200) &&
+        (data.status in ['iniciada', 'realizada_favor', 'realizada_contra']) &&
+        (data.priority in ['baja', 'media', 'alta']) &&
+        data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isStrLen(data.startTime, 10) &&
+        data.startedAt is number && data.startedAt >= 0 &&
+        data.endDate is string && (data.endDate == '' || data.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+        isStrLen(data.endTime, 10) &&
+        data.finishedAt is number && data.finishedAt >= 0 &&
+        isStrLen(data.notes, 600) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+        (!('updatedBy' in data) || isStrLen(data.updatedBy, 200)) &&
+        (!('updatedByUid' in data) || isStrLen(data.updatedByUid, 128));
+    }
+
+    function isValidCustomGroup(data) {
+      return data.keys().hasAll(['name', 'description', 'memberUids', 'memberNames', 'memberCats', 'createdByUid', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'memberUids', 'memberNames', 'memberCats', 'createdByUid', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'createdAt', 'updatedAt']) &&
+        isStrLen(data.name, 80) && data.name.size() >= 1 &&
+        isStrLen(data.description, 400) &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
+        data.memberNames is map && data.memberNames.keys().size() <= 105 &&
+        data.memberCats is map && data.memberCats.keys().size() <= 105 &&
+        isStrLen(data.createdByUid, 128) &&
+        isStrLen(data.lastMsgText, 200) &&
+        data.lastMsgAt is number &&
+        isStrLen(data.lastMsgBy, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomGroupMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'senderCat', 't', 'retracted', 'at', 'createdAt']) &&
+        data.keys().hasOnly(['senderUid', 'senderName', 'senderCat', 't', 'retracted', 'at', 'createdAt']) &&
+        isStrLen(data.senderUid, 128) &&
+        isStrLen(data.senderName, 200) &&
+        isStrLen(data.senderCat, 10) &&
+        isStrLen(data.t, 2000) &&
+        data.retracted is bool &&
+        data.at is number &&
+        data.createdAt is timestamp;
+    }
+
     // ---- Collections ----
     match /config/convocatoria {
       allow get: if true;
@@ -700,6 +764,65 @@ service cloud.firestore {
       }
     }
 
+    match /custom_groups/{groupId} {
+      allow get: if isValidId(groupId) && canUseVolunteerChat() && (isAdmin() || (request.auth.uid in existing().memberUids));
+      allow list: if canUseVolunteerChat() && (isAdmin() || (request.auth.uid in existing().memberUids));
+      allow create: if isAdmin() &&
+        isValidId(groupId) &&
+        isValidCustomGroup(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(groupId) &&
+        canUseVolunteerChat() &&
+        isValidCustomGroup(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'memberUids', 'memberNames', 'memberCats', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
+          ) || (
+            (request.auth.uid in existing().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMsgText', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(groupId);
+
+      match /messages/{msgId} {
+        allow get: if isValidId(groupId) && isValidId(msgId) && canUseVolunteerChat() &&
+          exists(/databases/$(database)/documents/custom_groups/$(groupId)) &&
+          (isAdmin() || (request.auth.uid in get(/databases/$(database)/documents/custom_groups/$(groupId)).data.memberUids));
+        allow list: if canUseVolunteerChat() &&
+          exists(/databases/$(database)/documents/custom_groups/$(groupId)) &&
+          (isAdmin() || (request.auth.uid in get(/databases/$(database)/documents/custom_groups/$(groupId)).data.memberUids));
+        allow create: if isValidId(groupId) &&
+          isValidId(msgId) &&
+          canUseVolunteerChat() &&
+          isValidCustomGroupMessage(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().retracted == false &&
+          incoming().t.size() >= 1 &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/custom_groups/$(groupId)) &&
+          (isAdmin() || (request.auth.uid in get(/databases/$(database)/documents/custom_groups/$(groupId)).data.memberUids));
+        allow update: if isValidId(groupId) &&
+          isValidId(msgId) &&
+          canUseVolunteerChat() &&
+          isValidCustomGroupMessage(incoming()) &&
+          existing().senderUid == request.auth.uid &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().senderName == existing().senderName &&
+          incoming().senderCat == existing().senderCat &&
+          incoming().at == existing().at &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().retracted == true &&
+          incoming().t == '' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['retracted', 't']);
+        allow delete: if isAdmin() && isValidId(groupId) && isValidId(msgId);
+      }
+    }
+
     match /application_locks/{lockId} {
       allow get: if isValidId(lockId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin();
@@ -929,6 +1052,35 @@ service cloud.firestore {
           (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
           (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid);
         allow delete: if isStaff() && isValidId(appId) && isValidId(pointId);
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isValidId(appId) && isValidId(taskId) && canAccessApp(appId);
+        allow list: if canAccessApp(appId);
+        allow create: if isStaff() &&
+          isValidId(appId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/applications/$(appId));
+        allow update: if isValidId(appId) &&
+          isValidId(taskId) &&
+          isValidTaskUpdate(incoming()) &&
+          incoming().actorUid == existing().actorUid &&
+          incoming().assignedBy == existing().assignedBy &&
+          incoming().createdAt == existing().createdAt &&
+          (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
+          (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid) && (
+            (
+              isStaff() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'status', 'priority', 'startDate', 'startTime', 'startedAt', 'endDate', 'endTime', 'finishedAt', 'notes', 'updatedAt', 'updatedBy', 'updatedByUid'])
+            ) || (
+              isAppOwnerData(parentApp(appId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endDate', 'endTime', 'finishedAt', 'notes', 'updatedAt', 'updatedBy', 'updatedByUid'])
+            )
+          );
+        allow delete: if isStaff() && isValidId(appId) && isValidId(taskId);
       }
 
       match /files/{fileId} {

@@ -388,6 +388,7 @@ let applicantPortalUnsubs = [];
 let staffPortalUnsubs = [];
 let socialDetailUnsubs = [];
 let dmMsgUnsubs = [];
+let groupMsgUnsubs = [];
 let authCallbacks = [];
 let resolveReady;
 const readyPromise = new Promise((res) => {
@@ -1069,6 +1070,7 @@ export const SapevCloud = {
     clearList(applicantPortalUnsubs);
     clearList(socialDetailUnsubs);
     clearList(dmMsgUnsubs);
+    clearList(groupMsgUnsubs);
   },
 
   clearApplicantDetailSubscriptions() {
@@ -1091,12 +1093,17 @@ export const SapevCloud = {
     clearList(dmMsgUnsubs);
   },
 
+  clearCustomGroupMessagesSubscriptions() {
+    clearList(groupMsgUnsubs);
+  },
+
   clearStaffSubscriptions() {
     clearList(staffListUnsubs);
     clearList(staffDetailUnsubs);
     clearList(rhUnsubs);
     clearList(staffVolChatUnsubs);
     clearList(staffPortalUnsubs);
+    clearList(groupMsgUnsubs);
   },
 
   clearStaffDetailSubscriptions() {
@@ -1197,7 +1204,7 @@ export const SapevCloud = {
     clearList(ownDetailUnsubs);
     if (!code || !applicantAuth.currentUser) return;
     const base = `applications/${code}`;
-    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [], pts: [] };
+    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [], pts: [], tasks: [] };
     const push = () => onUpdate({ ...snapData });
 
     ownDetailUnsubs.push(
@@ -1235,13 +1242,20 @@ export const SapevCloud = {
         () => {}
       )
     );
+    ownDetailUnsubs.push(
+      onSnapshot(
+        query(collection(applicantDb, `${base}/tasks`), orderBy("startedAt", "desc"), limit(200)),
+        (s) => { snapData.tasks = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        () => {}
+      )
+    );
   },
 
   subscribeStaffAppDetails(code, includeInternalNotes, onUpdate) {
     clearList(staffDetailUnsubs);
     if (!code || !staffAuth.currentUser || !state.staffRole.isStaff) return;
     const base = `applications/${code}`;
-    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [], pts: [] };
+    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [], pts: [], tasks: [] };
     const push = () => onUpdate({ ...snapData });
 
     staffDetailUnsubs.push(
@@ -1276,6 +1290,13 @@ export const SapevCloud = {
       onSnapshot(
         query(collection(staffDb, `${base}/merit_points`), orderBy("at", "desc"), limit(200)),
         (s) => { snapData.pts = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        () => {}
+      )
+    );
+    staffDetailUnsubs.push(
+      onSnapshot(
+        query(collection(staffDb, `${base}/tasks`), orderBy("startedAt", "desc"), limit(200)),
+        (s) => { snapData.tasks = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
         () => {}
       )
     );
@@ -1441,7 +1462,7 @@ export const SapevCloud = {
       const ownerUid = String(appData.ownerUid || "");
       const normDoc = normalizeDocNumber(appData.f?.doc || "");
 
-      for (const sub of ["messages", "history", "sanctions", "certifications", "internal_notes", "merit_points"]) {
+      for (const sub of ["messages", "history", "sanctions", "certifications", "internal_notes", "merit_points", "tasks"]) {
         const snap = await getDocs(query(collection(staffDb, `${path}/${sub}`), limit(200)));
         for (const d of snap.docs) {
           await deleteDoc(d.ref).catch(() => {});
@@ -2111,6 +2132,120 @@ export const SapevCloud = {
     }
   },
 
+  // ---- Seguimiento personal de Tareas / Actividades (RR. HH. <-> cada voluntario) ----
+  async addTask(code, entry = {}, uLabel = "RR. HH.") {
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) throw new Error("Solo RR. HH. puede asignar tareas o actividades.");
+    if (!code) throw new Error("No se encontró el legajo.");
+    const title = clip(String(entry.title || "").trim(), 160);
+    if (!title) throw new Error("Ingresá un título para la tarea o actividad.");
+    const description = clip(String(entry.description || "").trim(), 1200);
+    const allowedStatuses = ["iniciada", "realizada_favor", "realizada_contra"];
+    const status = allowedStatuses.includes(entry.status) ? entry.status : "iniciada";
+    const allowedPriorities = ["baja", "media", "alta"];
+    const priority = allowedPriorities.includes(entry.priority) ? entry.priority : "media";
+    const startDateRaw = String(entry.startDate || "").trim();
+    const nowD = new Date();
+    const fallbackYmd = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, "0")}-${String(nowD.getDate()).padStart(2, "0")}`;
+    const startDate = /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) ? startDateRaw : fallbackYmd;
+    const startTime = clip(String(entry.startTime || "").trim(), 10);
+    const startedAtNum = Number(entry.startedAt);
+    const startedAt = Number.isFinite(startedAtNum) && startedAtNum >= 0 ? Math.round(startedAtNum) : Date.now();
+    const endDateRaw = String(entry.endDate || "").trim();
+    const endDate = endDateRaw === "" || /^\d{4}-\d{2}-\d{2}$/.test(endDateRaw) ? endDateRaw : "";
+    const endTime = clip(String(entry.endTime || "").trim(), 10);
+    let finishedAt = Number.isFinite(Number(entry.finishedAt)) && Number(entry.finishedAt) >= 0 ? Math.round(Number(entry.finishedAt)) : 0;
+    if (status !== "iniciada" && finishedAt <= 0) finishedAt = Date.now();
+    if (status === "iniciada") finishedAt = 0;
+    const notes = clip(String(entry.notes || "").trim(), 600);
+    const taskId = makeId("tsk");
+    const path = `applications/${code}/tasks/${taskId}`;
+    try {
+      await setDoc(doc(staffDb, "applications", code, "tasks", taskId), {
+        title,
+        description,
+        status,
+        priority,
+        startDate,
+        startTime,
+        startedAt,
+        endDate,
+        endTime,
+        finishedAt,
+        notes,
+        assignedBy: clip(uLabel, 200),
+        actorUid: user.uid,
+        createdAt: serverTimestamp(),
+      });
+      return taskId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
+    }
+  },
+
+  async updateTask(code, taskId, patch = {}, uLabel = "Voluntario/a", scope = "staff") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !code || !taskId) throw new Error("No se encontró la tarea a actualizar.");
+    const allowedStatuses = ["iniciada", "realizada_favor", "realizada_contra"];
+    const allowedPriorities = ["baja", "media", "alta"];
+    const payload = {
+      updatedAt: serverTimestamp(),
+      updatedBy: clip(uLabel, 200),
+      updatedByUid: user.uid,
+    };
+    if (scope === "staff") {
+      if (!state.staffRole.isStaff) throw new Error("Solo RR. HH. puede editar esta tarea.");
+      if (patch.title !== undefined) {
+        const title = clip(String(patch.title || "").trim(), 160);
+        if (!title) throw new Error("El título no puede quedar vacío.");
+        payload.title = title;
+      }
+      if (patch.description !== undefined) payload.description = clip(String(patch.description || "").trim(), 1200);
+      if (patch.priority !== undefined && allowedPriorities.includes(patch.priority)) payload.priority = patch.priority;
+      if (patch.startDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(patch.startDate || "").trim())) {
+        payload.startDate = String(patch.startDate).trim();
+      }
+      if (patch.startTime !== undefined) payload.startTime = clip(String(patch.startTime || "").trim(), 10);
+      if (patch.startedAt !== undefined) {
+        const n = Number(patch.startedAt);
+        if (Number.isFinite(n) && n >= 0) payload.startedAt = Math.round(n);
+      }
+    }
+    if (patch.status !== undefined && allowedStatuses.includes(patch.status)) {
+      payload.status = patch.status;
+    }
+    if (patch.endDate !== undefined) {
+      const ed = String(patch.endDate || "").trim();
+      payload.endDate = ed === "" || /^\d{4}-\d{2}-\d{2}$/.test(ed) ? ed : "";
+    }
+    if (patch.endTime !== undefined) payload.endTime = clip(String(patch.endTime || "").trim(), 10);
+    if (patch.finishedAt !== undefined) {
+      const fn = Number(patch.finishedAt);
+      if (Number.isFinite(fn) && fn >= 0) payload.finishedAt = Math.round(fn);
+    }
+    if (patch.notes !== undefined) payload.notes = clip(String(patch.notes || "").trim(), 600);
+    const path = `applications/${code}/tasks/${taskId}`;
+    try {
+      await updateDoc(doc(db, "applications", code, "tasks", taskId), payload);
+      return taskId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path, auth);
+    }
+  },
+
+  async deleteTask(code, taskId) {
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) throw new Error("Solo RR. HH. puede eliminar tareas.");
+    if (!code || !taskId) return;
+    const path = `applications/${code}/tasks/${taskId}`;
+    try {
+      await deleteDoc(doc(staffDb, "applications", code, "tasks", taskId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
+    }
+  },
+
   // ---- Perfiles públicos no sensibles de voluntarios (Directorio + Red Social + Cumpleaños) ----
   async syncVolunteerProfile(appObj, extra = {}, scope = "applicant") {
     const { db, auth } = ctxForScope(scope);
@@ -2213,6 +2348,24 @@ export const SapevCloud = {
             const list = s.docs.map((d) => ({ ...d.data(), id: d.id }));
             list.sort((a, b) => (b.lastMsgAt || 0) - (a.lastMsgAt || 0));
             handlers.onThreads(list);
+          },
+          () => {}
+        )
+      );
+    }
+    if (handlers.onGroups) {
+      const uid = auth.currentUser.uid;
+      const isAdminScope = scope === "staff" && Boolean(state.staffRole.isAdmin);
+      const gq = isAdminScope
+        ? query(collection(db, "custom_groups"), limit(100))
+        : query(collection(db, "custom_groups"), where("memberUids", "array-contains", uid), limit(60));
+      listRef.push(
+        onSnapshot(
+          gq,
+          (s) => {
+            const list = s.docs.map((d) => ({ ...d.data(), id: d.id }));
+            list.sort((a, b) => (b.lastMsgAt || 0) - (a.lastMsgAt || 0));
+            handlers.onGroups(list);
           },
           () => {}
         )
@@ -2552,6 +2705,179 @@ export const SapevCloud = {
     const path = `direct_threads/${threadId}/messages/${msgId}`;
     try {
       await updateDoc(doc(db, "direct_threads", threadId, "messages", msgId), {
+        retracted: true,
+        t: "",
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path, auth);
+    }
+  },
+
+  // ---- Grupos personalizados estilo WhatsApp (creación/edición/eliminación solo C1) ----
+  subscribeCustomGroupMessages(groupId, onUpdate, onError, scope = "applicant") {
+    clearList(groupMsgUnsubs);
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !groupId) return;
+    groupMsgUnsubs.push(
+      onSnapshot(
+        query(collection(db, `custom_groups/${groupId}/messages`), orderBy("at", "asc"), limit(200)),
+        (s) => onUpdate(s.docs.map((d) => ({ ...d.data(), id: d.id }))),
+        (err) => { if (onError) onError(err); }
+      )
+    );
+  },
+
+  async createCustomGroup(data = {}, scope = "staff") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !state.staffRole.isAdmin || scope !== "staff") {
+      throw new Error("Solo el Administrador C1 puede crear grupos personalizados.");
+    }
+    const name = clip(String(data.name || "").trim(), 80);
+    if (!name) throw new Error("Ingresá un nombre para el grupo.");
+    const description = clip(String(data.description || "").trim(), 400);
+    const rawUids = Array.isArray(data.memberUids) ? data.memberUids : [];
+    const uidSet = new Set([user.uid]);
+    for (const u of rawUids) {
+      const cleanU = clip(String(u || "").trim(), 128);
+      if (cleanU) uidSet.add(cleanU);
+      if (uidSet.size >= 100) break;
+    }
+    const memberUids = Array.from(uidSet);
+    const memberNames = {};
+    const memberCats = {};
+    const inNames = data.memberNames || {};
+    const inCats = data.memberCats || {};
+    for (const u of memberUids) {
+      if (u === user.uid) {
+        memberNames[u] = clip(String(inNames[u] || data.creatorName || state.staffRole.staffCup || "C1-ADMIN"), 200);
+        memberCats[u] = clip(String(inCats[u] || "1"), 10);
+      } else {
+        memberNames[u] = clip(String(inNames[u] || "Voluntario/a"), 200);
+        memberCats[u] = clip(String(inCats[u] || ""), 10);
+      }
+    }
+    const groupId = makeId("grp");
+    const path = `custom_groups/${groupId}`;
+    try {
+      await setDoc(doc(db, "custom_groups", groupId), {
+        name,
+        description,
+        memberUids,
+        memberNames,
+        memberCats,
+        createdByUid: user.uid,
+        lastMsgText: "",
+        lastMsgAt: Date.now(),
+        lastMsgBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return groupId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async updateCustomGroup(groupId, patch = {}, scope = "staff") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !state.staffRole.isAdmin || scope !== "staff") {
+      throw new Error("Solo el Administrador C1 puede editar grupos.");
+    }
+    if (!groupId) throw new Error("No se encontró el grupo.");
+    const name = clip(String(patch.name || "").trim(), 80);
+    if (!name) throw new Error("El nombre del grupo no puede quedar vacío.");
+    const description = clip(String(patch.description || "").trim(), 400);
+    const rawUids = Array.isArray(patch.memberUids) ? patch.memberUids : [];
+    const uidSet = new Set();
+    if (patch.createdByUid) uidSet.add(clip(String(patch.createdByUid), 128));
+    else uidSet.add(user.uid);
+    for (const u of rawUids) {
+      const cleanU = clip(String(u || "").trim(), 128);
+      if (cleanU) uidSet.add(cleanU);
+      if (uidSet.size >= 100) break;
+    }
+    const memberUids = Array.from(uidSet);
+    const memberNames = {};
+    const memberCats = {};
+    const inNames = patch.memberNames || {};
+    const inCats = patch.memberCats || {};
+    for (const u of memberUids) {
+      memberNames[u] = clip(String(inNames[u] || (u === user.uid ? (state.staffRole.staffCup || "C1-ADMIN") : "Voluntario/a")), 200);
+      memberCats[u] = clip(String(inCats[u] || (u === user.uid ? "1" : "")), 10);
+    }
+    const path = `custom_groups/${groupId}`;
+    try {
+      await updateDoc(doc(db, "custom_groups", groupId), {
+        name,
+        description,
+        memberUids,
+        memberNames,
+        memberCats,
+        updatedAt: serverTimestamp(),
+      });
+      return groupId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path, auth);
+    }
+  },
+
+  async deleteCustomGroup(groupId) {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede eliminar grupos.");
+    }
+    if (!groupId) return;
+    const path = `custom_groups/${groupId}`;
+    try {
+      const snap = await getDocs(query(collection(staffDb, `${path}/messages`), limit(200)));
+      for (const d of snap.docs) {
+        await deleteDoc(d.ref).catch(() => {});
+      }
+      await deleteDoc(doc(staffDb, "custom_groups", groupId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
+    }
+  },
+
+  async sendCustomGroupMessage(groupId, text, senderName, senderCat = "", scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !groupId) return;
+    const clean = clip(String(text || "").trim(), 2000);
+    if (!clean) return;
+    const msgId = makeId("gm");
+    const now = Date.now();
+    const path = `custom_groups/${groupId}/messages/${msgId}`;
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, "custom_groups", groupId, "messages", msgId), {
+        senderUid: user.uid,
+        senderName: clip(senderName || "Voluntario/a", 200),
+        senderCat: clip(String(senderCat || ""), 10),
+        t: clean,
+        retracted: false,
+        at: now,
+        createdAt: serverTimestamp(),
+      });
+      batch.update(doc(db, "custom_groups", groupId), {
+        lastMsgText: clip(clean, 200),
+        lastMsgAt: now,
+        lastMsgBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async retractCustomGroupMessage(groupId, msgId, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !groupId || !msgId) return;
+    const path = `custom_groups/${groupId}/messages/${msgId}`;
+    try {
+      await updateDoc(doc(db, "custom_groups", groupId, "messages", msgId), {
         retracted: true,
         t: "",
       });

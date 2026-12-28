@@ -177,6 +177,31 @@
       },
       "required": ["points", "reasonKey", "reason", "note", "at", "u", "actorUid", "createdAt"]
     },
+    "ApplicationTask": {
+      "title": "ApplicationTask",
+      "description": "Personal task/activity assigned between HR and an individual volunteer, visible strictly to HR and that volunteer.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["iniciada", "realizada_favor", "realizada_contra"] },
+        "priority": { "type": "string", "enum": ["baja", "media", "alta"] },
+        "startDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "startedAt": { "type": "number" },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "finishedAt": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "assignedBy": { "type": "string", "maxLength": 200 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["title", "description", "status", "priority", "startDate", "startTime", "startedAt", "endDate", "endTime", "finishedAt", "notes", "assignedBy", "actorUid", "createdAt"]
+    },
     "ApplicationFile": {
       "title": "ApplicationFile",
       "description": "Metadata for an uploaded file stored in chunk subcollection documents.",
@@ -416,6 +441,40 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderUid", "senderName", "t", "retracted", "at", "createdAt"]
+    },
+    "CustomGroup": {
+      "title": "CustomGroup",
+      "description": "WhatsApp-style custom group created and managed by C1-ADMIN with selected volunteers.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "memberNames": { "type": "object" },
+        "memberCats": { "type": "object" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "lastMsgText": { "type": "string", "maxLength": 200 },
+        "lastMsgAt": { "type": "number" },
+        "lastMsgBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "memberUids", "memberNames", "memberCats", "createdByUid", "lastMsgText", "lastMsgAt", "lastMsgBy", "createdAt", "updatedAt"]
+    },
+    "CustomGroupMessage": {
+      "title": "CustomGroupMessage",
+      "description": "Message inside a C1-managed custom group.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 200 },
+        "senderCat": { "type": "string", "maxLength": 10 },
+        "t": { "type": "string", "maxLength": 2000 },
+        "retracted": { "type": "boolean" },
+        "at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "senderCat", "t", "retracted", "at", "createdAt"]
     }
   },
   "firestore": {
@@ -466,6 +525,10 @@
     "/applications/{appId}/merit_points/{pointId}": {
       "schema": { "$ref": "#/entities/ApplicationMeritPoint" },
       "description": "Manual merit point records issued by HR under Reglamento Art. 14."
+    },
+    "/applications/{appId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ApplicationTask" },
+      "description": "Personal tasks/activities assigned by HR to an individual volunteer."
     },
     "/applications/{appId}/files/{fileId}": {
       "schema": { "$ref": "#/entities/ApplicationFile" },
@@ -526,6 +589,14 @@
     "/direct_threads/{threadId}/messages/{msgId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
       "description": "Private 1-to-1 chat messages."
+    },
+    "/custom_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/CustomGroup" },
+      "description": "Custom WhatsApp-style groups created and managed by C1-ADMIN."
+    },
+    "/custom_groups/{groupId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/CustomGroupMessage" },
+      "description": "Messages inside C1-managed custom groups."
     }
   }
 }

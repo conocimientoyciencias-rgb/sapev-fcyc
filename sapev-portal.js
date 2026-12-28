@@ -331,7 +331,20 @@
     { id: "reunion", label: "Reunión", color: "#2676f6" },
     { id: "actividad", label: "Actividad", color: "#0e7490" },
     { id: "importante", label: "Fecha importante", color: "#b45309" },
+    { id: "tarea", label: "Mis tareas", color: "#7c3aed" },
     { id: "otro", label: "Otro", color: "#475569" },
+  ];
+
+  const TASK_STATUSES = [
+    { id: "iniciada", label: "Iniciada", color: "#2563eb", bg: "#eff6ff", bd: "#bfdbfe" },
+    { id: "realizada_favor", label: "Realizada A Favor", color: "#0a5a3a", bg: "#e3f6ec", bd: "#a7f3d0" },
+    { id: "realizada_contra", label: "Realizada en Contra", color: "#9b1c1c", bg: "#fde8e8", bd: "#fecaca" },
+  ];
+
+  const TASK_PRIORITIES = [
+    { id: "baja", label: "Baja", color: "#475569" },
+    { id: "media", label: "Media", color: "#b45309" },
+    { id: "alta", label: "Alta", color: "#b91c1c" },
   ];
 
   const MONTHS_ES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -340,9 +353,9 @@
 
   // Estado y borradores locales del módulo (sobreviven a onSnapshot sin borrar lo que el usuario escribe)
   const ui = {
-    portalTab: "principal",      // principal | organigrama | perfil | calendario | datos
+    portalTab: "principal",      // principal | organigrama | perfil | calendario | tareas | datos
     profileSub: "muro",          // muro | directorio | mensajes | editar
-    msgMode: "dm",               // dm | group
+    msgMode: "dm",               // dm | custom | group
     rhSection: "panel",          // panel | organigrama | red | calendario
     openFunciones: {},           // { [unitId]: true }
     socialTagFilter: "",
@@ -351,12 +364,23 @@
     viewProfileUid: "",
     expandedPostId: "",
     selectedThreadId: "",
+    activeGroupId: "",
+    groupCreateOpen: false,
+    groupEditOpen: false,
+    groupInfoOpen: false,
+    groupMemberSearch: "",
+    groupDelConfirm: "",
+    groupMsgUnsendConfirm: "",
+    taskFilter: "todas",         // todas | iniciada | realizada_favor | realizada_contra
+    editTaskCode: "",
+    editTaskId: "",
+    delTaskConfirm: "",
     calYear: new Date().getFullYear(),
     calMonth: new Date().getMonth(),
     calView: "mes",              // mes | agenda
     calSelectedDate: "",
     calAddOpen: false,
-    calFilters: { cumple: true, institucional: true, reunion: true, actividad: true, importante: true, otro: true },
+    calFilters: { cumple: true, institucional: true, reunion: true, actividad: true, importante: true, tarea: true, otro: true },
     delPostConfirm: "",
     delCommentConfirm: "",
     delEventConfirm: "",
@@ -373,6 +397,10 @@
       postImg: "",
       commentText: {},
       dmText: "",
+      groupName: "",
+      groupDesc: "",
+      groupMembers: [],
+      groupMsgText: "",
       bio: null,
       interests: null,
       links: null,
@@ -391,6 +419,26 @@
       editPtReasonKey: "otro",
       editPtReason: "",
       editPtNote: "",
+      taskTitle: "",
+      taskDesc: "",
+      taskStatus: "iniciada",
+      taskPriority: "media",
+      taskStartDate: "",
+      taskStartTime: "",
+      taskEndDate: "",
+      taskEndTime: "",
+      taskNotes: "",
+      editTaskTitle: "",
+      editTaskDesc: "",
+      editTaskStatus: "iniciada",
+      editTaskPriority: "media",
+      editTaskStartDate: "",
+      editTaskStartTime: "",
+      editTaskEndDate: "",
+      editTaskEndTime: "",
+      editTaskNotes: "",
+      taskStatusById: {},
+      taskNoteById: {},
       joinedDateByCode: {},
       orgUnit: "consejo_admin",
       orgAppCode: "",
@@ -407,8 +455,10 @@
   };
 
   let clockTimer = null;
+  let taskClockTimer = null;
   let lastCtx = null;
   const lastMeritByCode = {};
+  const lastTasksByCode = {};
 
   function pad2(n) { return String(n).padStart(2, "0"); }
   function todayYmd() {
@@ -737,8 +787,86 @@
     }
   }
 
+  function taskStatusMeta(id) {
+    return TASK_STATUSES.find((s) => s.id === id) || TASK_STATUSES[0];
+  }
+
+  function taskPriorityMeta(id) {
+    return TASK_PRIORITIES.find((p) => p.id === id) || TASK_PRIORITIES[1];
+  }
+
+  function nowHm() {
+    const d = new Date();
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  function dateTimeToMs(dateYmd, timeHm) {
+    const m = String(dateYmd || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return Date.now();
+    const tm = String(timeHm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    const hh = tm ? Math.min(Math.max(Number(tm[1]), 0), 23) : 0;
+    const mm = tm ? Math.min(Math.max(Number(tm[2]), 0), 59) : 0;
+    const ms = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hh, mm, 0, 0).getTime();
+    return Number.isFinite(ms) ? ms : Date.now();
+  }
+
+  function formatDurationMs(ms) {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const days = Math.floor(totalSec / 86400);
+    const hrs = Math.floor((totalSec % 86400) / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const hms = `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}`;
+    return days > 0 ? `${days}d ${hms}` : hms;
+  }
+
+  function taskElapsedText(t) {
+    const started = Number(t && t.startedAt) || 0;
+    if (!started) return "00:00:00";
+    if (t && t.status !== "iniciada" && Number(t.finishedAt) > 0) {
+      return formatDurationMs(Math.max(0, Number(t.finishedAt) - started));
+    }
+    return formatDurationMs(Math.max(0, Date.now() - started));
+  }
+
+  function updateTaskTimersDom() {
+    if (typeof document === "undefined") return;
+    const nodes = document.querySelectorAll("[data-task-timer]");
+    if (!nodes.length) {
+      stopTaskClock();
+      return;
+    }
+    const now = Date.now();
+    nodes.forEach((el) => {
+      const started = Number(el.getAttribute("data-started")) || 0;
+      const finished = Number(el.getAttribute("data-finished")) || 0;
+      const status = el.getAttribute("data-status") || "iniciada";
+      if (!started) {
+        el.textContent = "00:00:00";
+        return;
+      }
+      const endMs = status !== "iniciada" && finished > 0 ? finished : now;
+      el.textContent = formatDurationMs(Math.max(0, endMs - started));
+    });
+  }
+
+  function startTaskClock() {
+    if (typeof document === "undefined" || typeof setInterval !== "function") return;
+    updateTaskTimersDom();
+    if (taskClockTimer) return;
+    taskClockTimer = setInterval(updateTaskTimersDom, 1000);
+  }
+
+  function stopTaskClock() {
+    if (taskClockTimer) {
+      clearInterval(taskClockTimer);
+      taskClockTimer = null;
+    }
+  }
+
   function resetState() {
     stopClock();
+    stopTaskClock();
     ui.portalTab = "principal";
     ui.profileSub = "muro";
     ui.msgMode = "dm";
@@ -746,6 +874,17 @@
     ui.viewProfileUid = "";
     ui.expandedPostId = "";
     ui.selectedThreadId = "";
+    ui.activeGroupId = "";
+    ui.groupCreateOpen = false;
+    ui.groupEditOpen = false;
+    ui.groupInfoOpen = false;
+    ui.groupMemberSearch = "";
+    ui.groupDelConfirm = "";
+    ui.groupMsgUnsendConfirm = "";
+    ui.taskFilter = "todas";
+    ui.editTaskCode = "";
+    ui.editTaskId = "";
+    ui.delTaskConfirm = "";
     ui.calAddOpen = false;
     ui.editOrgId = "";
     ui.notice = "";
@@ -754,10 +893,16 @@
     ui.drafts.interests = null;
     ui.drafts.links = null;
     ui.drafts.dmText = "";
+    ui.drafts.groupName = "";
+    ui.drafts.groupDesc = "";
+    ui.drafts.groupMembers = [];
+    ui.drafts.groupMsgText = "";
     ui.drafts.postText = "";
     ui.drafts.postLink = "";
     ui.drafts.postImg = "";
     ui.drafts.joinedDateByCode = {};
+    ui.drafts.taskStatusById = {};
+    ui.drafts.taskNoteById = {};
   }
 
   function setNotice(msg, err) {
@@ -766,7 +911,7 @@
     if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
   }
 
-  function buildAllEvents(profiles, events, year, month, viewerTz) {
+  function buildAllEvents(profiles, events, year, month, viewerTz, ownTasks) {
     const targetTz = isValidTimeZone(viewerTz) ? viewerTz : DEFAULT_TZ;
     const out = [];
     const seen = new Set();
@@ -837,11 +982,39 @@
         isBirthday: false,
       });
     }
+    // 3) Tareas/Actividades estrictamente personales del voluntario individual (jamás compartidas con otros)
+    for (const t of ownTasks || []) {
+      if (!t) continue;
+      const showDate = /^\d{4}-\d{2}-\d{2}$/.test(String(t.endDate || ""))
+        ? String(t.endDate)
+        : (String(t.startDate || "").match(/^\d{4}-\d{2}-\d{2}$/) ? String(t.startDate) : "");
+      if (!showDate || !showDate.startsWith(`${year}-`)) continue;
+      const st = taskStatusMeta(t.status);
+      const tKey = `task_${t.id || t.title}_${showDate}`;
+      if (seen.has(tKey)) continue;
+      seen.add(tKey);
+      out.push({
+        id: tKey,
+        taskId: t.id || "",
+        isBirthday: false,
+        isTask: true,
+        type: "tarea",
+        taskStatus: t.status || "iniciada",
+        startedAt: Number(t.startedAt) || 0,
+        finishedAt: Number(t.finishedAt) || 0,
+        title: `✅ ${t.title || "Tarea / Actividad"}`,
+        date: showDate,
+        time: t.endDate ? String(t.endTime || "") : String(t.startTime || ""),
+        description: `${st.label}${t.description ? ` · ${t.description}` : ""}`,
+        creatorUid: "",
+        creatorName: "Personal (solo vos)",
+      });
+    }
     out.sort((a, b) => (a.date + " " + (a.time || "")).localeCompare(b.date + " " + (b.time || "")));
     return out;
   }
 
-  function upcomingEvents(profiles, events, daysAhead = 30, viewerTz) {
+  function upcomingEvents(profiles, events, daysAhead = 30, viewerTz, ownTasks) {
     const now = new Date();
     const startYmd = todayYmd();
     const endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead);
@@ -851,7 +1024,7 @@
     const merged = [];
     const seen = new Set();
     for (const y of years) {
-      for (const item of buildAllEvents(profiles, events, y, undefined, viewerTz)) {
+      for (const item of buildAllEvents(profiles, events, y, undefined, viewerTz, ownTasks)) {
         const k = `${item.id}_${item.date}_${item.time || ""}`;
         if (seen.has(k)) continue;
         seen.add(k);
@@ -1467,6 +1640,157 @@
     </div>`;
   }
 
+  function renderCustomGroups(ctx) {
+    const { esc, CAT, FLAG_IMGS, groups, groupMsgs, profiles, user, staffRole } = ctx;
+    const myUid = (user && user.uid) || "";
+    const isAdmin = ctx.scope === "staff" && Boolean(staffRole && staffRole.isAdmin);
+    const gList = Array.isArray(groups) ? groups : [];
+    const activeGroup = !ui.groupCreateOpen && !ui.groupEditOpen
+      ? (gList.find((g) => g.id === ui.activeGroupId) || null)
+      : (ui.groupEditOpen ? (gList.find((g) => g.id === ui.activeGroupId) || null) : null);
+
+    const groupInitials = (name) => {
+      const parts = String(name || "G").trim().split(/\s+/).filter(Boolean);
+      return ((parts[0] ? parts[0][0] : "G") + (parts[1] ? parts[1][0] : "")).toUpperCase();
+    };
+
+    const groupItems = gList.map((g) => {
+      const on = ui.activeGroupId === g.id && !ui.groupCreateOpen;
+      const mCount = Array.isArray(g.memberUids) ? g.memberUids.length : 0;
+      return `<button type="button" class="dm-thread${on ? " on" : ""}" data-id="${esc(g.id)}" onclick="SapevPortal.selectGroup(this.dataset.id)">
+        <span class="grp-av">${esc(groupInitials(g.name))}</span>
+        <div style="min-width:0;text-align:left;flex:1">
+          <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
+            <span class="dm-thread-name">${esc(g.name || "Grupo")}</span>
+            <span class="hint" style="font-size:10.5px;flex-shrink:0">${timeAgo(g.lastMsgAt)}</span>
+          </div>
+          <div class="hint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.lastMsgText || `${mCount} miembro(s)`)}</div>
+        </div>
+      </button>`;
+    }).join("") || `<p class="hint" style="padding:8px 6px;margin:0;font-size:12px">${isAdmin ? "Todavía no creaste grupos personalizados." : "Aún no te sumaron a ningún grupo personalizado."}</p>`;
+
+    let rightPane = "";
+    if (isAdmin && (ui.groupCreateOpen || ui.groupEditOpen)) {
+      const d = ui.drafts;
+      const selSet = new Set(Array.isArray(d.groupMembers) ? d.groupMembers : []);
+      const mq = String(ui.groupMemberSearch || "").trim().toLowerCase();
+      const candProfiles = (profiles || [])
+        .filter((p) => {
+          const uid = p.uid || p.id || "";
+          if (!uid || (myUid && uid === myUid)) return false;
+          if (!mq) return true;
+          return [p.displayName, p.cargos, p.cup, p.city].join(" ").toLowerCase().includes(mq);
+        })
+        .sort((a, b) => String(a.displayName || "").localeCompare(String(b.displayName || ""), "es"));
+      const memberChecks = candProfiles.map((p) => {
+        const uid = p.uid || p.id || "";
+        const checked = selSet.has(uid);
+        return `<label class="grp-member-chk${checked ? " on" : ""}">
+          <input type="checkbox" ${checked ? "checked" : ""} data-uid="${esc(uid)}" onchange="SapevPortal.toggleGroupMember(this.dataset.uid)">
+          ${avatarHtml(p.photo, p.displayName, p.cat, CAT, 30, p.country, FLAG_IMGS)}
+          <span style="min-width:0;flex:1"><b>${esc(p.displayName || "Voluntario/a")}</b><span class="hint" style="display:block;font-size:11px">${p.cat ? `C${esc(p.cat)}` : "Voluntario/a"}${p.cup ? ` · C.U.P. ${esc(p.cup)}` : ""}</span></span>
+        </label>`;
+      }).join("") || `<p class="hint" style="padding:6px;margin:0">Sin coincidencias en el directorio.</p>`;
+
+      rightPane = `<div style="padding:14px 16px;overflow:auto">
+        <h3 style="margin:0 0 8px;color:var(--teal)">${ui.groupEditOpen ? "Editar grupo" : "Crear nuevo grupo"}</h3>
+        <p class="hint" style="margin:0 0 10px">Solo C1 puede crear, editar o eliminar grupos. Tu cuenta C1 se incluye automáticamente para administrar el grupo.</p>
+        <label style="margin-top:0">Nombre del grupo</label>
+        <input id="grp_name" maxlength="80" placeholder="Ej: Coordinación Congreso 2027" value="${esc(d.groupName)}" oninput="SapevPortal.setDraft('groupName',this.value)">
+        <label>Descripción personalizada (opcional)</label>
+        <textarea id="grp_desc" maxlength="400" style="min-height:64px" placeholder="Propósito del grupo, temas, normas o enlaces..." oninput="SapevPortal.setDraft('groupDesc',this.value)">${esc(d.groupDesc)}</textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <label style="margin:0">Integrantes (${selSet.size} seleccionados)</label>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="org-link" style="font-size:11.5px" onclick="SapevPortal.selectAllVisibleGroupMembers()">Seleccionar visibles</button>
+            <button type="button" class="org-link" style="font-size:11.5px" onclick="SapevPortal.clearGroupMembers()">Limpiar</button>
+          </div>
+        </div>
+        <input id="grp_mq" type="search" autocomplete="off" placeholder="Buscar voluntarios para sumar..." value="${esc(ui.groupMemberSearch)}" oninput="SapevPortal.setGroupMemberSearch(this.value)" style="margin:6px 0 8px;min-height:36px">
+        <div class="grp-member-list">${memberChecks}</div>
+        <div class="row" style="justify-content:flex-start;margin-top:12px">
+          <button type="button" class="btn v" onclick="SapevPortal.saveCustomGroup()" ${ui.busy ? "disabled" : ""}>${ui.busy ? "Guardando..." : (ui.groupEditOpen ? "Guardar cambios" : "Crear grupo")}</button>
+          <button type="button" class="btn l" onclick="SapevPortal.cancelGroupForm()" ${ui.busy ? "disabled" : ""}>Cancelar</button>
+        </div>
+      </div>`;
+    } else if (activeGroup) {
+      const mUids = Array.isArray(activeGroup.memberUids) ? activeGroup.memberUids : [];
+      const mNames = activeGroup.memberNames || {};
+      const mCats = activeGroup.memberCats || {};
+      const headerActions = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn l" style="padding:4px 10px;min-height:30px;font-size:12px" onclick="SapevPortal.toggleGroupInfo()">${ui.groupInfoOpen ? "Ocultar info" : "Info / Miembros"}</button>
+        ${isAdmin ? `<button type="button" class="btn l" style="padding:4px 10px;min-height:30px;font-size:12px" data-id="${esc(activeGroup.id)}" onclick="SapevPortal.startEditGroup(this.dataset.id)">Editar</button>` : ""}
+        ${isAdmin ? (ui.groupDelConfirm === activeGroup.id
+          ? `<button type="button" class="btn r" style="padding:4px 10px;min-height:30px;font-size:12px" data-id="${esc(activeGroup.id)}" onclick="SapevPortal.confirmDelGroup(this.dataset.id)">Sí, eliminar</button><button type="button" class="btn l" style="padding:4px 8px;min-height:30px;font-size:12px" onclick="SapevPortal.cancelDelGroup()">No</button>`
+          : `<button type="button" class="doc-rm" data-id="${esc(activeGroup.id)}" onclick="SapevPortal.askDelGroup(this.dataset.id)">Eliminar</button>`) : ""}
+      </div>`;
+
+      const infoDrawer = ui.groupInfoOpen
+        ? `<div class="grp-info-box">
+            ${activeGroup.description ? `<p style="margin:0 0 8px;font-size:13.5px">${esc(activeGroup.description)}</p>` : `<p class="hint" style="margin:0 0 8px">Sin descripción cargada.</p>`}
+            <div style="font-weight:700;font-size:12px;color:var(--teal);margin-bottom:6px">Miembros del grupo (${mUids.length})</div>
+            <div class="grp-chips">${mUids.map((uid) => {
+              const prof = (profiles || []).find((p) => (p.uid || p.id) === uid);
+              const name = (prof && prof.displayName) || mNames[uid] || (uid === myUid ? "Vos" : "Voluntario/a");
+              const cat = (prof && prof.cat) || mCats[uid] || "";
+              const clickable = Boolean(prof && uid);
+              return `<span class="grp-chip">${catBadgeHtml(cat, CAT, esc)}<span>${esc(name)}</span>${clickable ? `<button type="button" class="org-link" style="padding:0;font-size:11px;margin-left:4px" data-uid="${esc(uid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Perfil</button>` : ""}</span>`;
+            }).join("")}</div>
+          </div>`
+        : "";
+
+      const msgsHtml = (groupMsgs || []).map((m) => {
+        const own = myUid && m.senderUid === myUid;
+        const ret = Boolean(m.retracted);
+        const unsend = own && !ret && m.id
+          ? (ui.groupMsgUnsendConfirm === m.id
+            ? `<div class="vchat-actions"><button type="button" data-gid="${esc(activeGroup.id)}" data-mid="${esc(m.id)}" onclick="SapevPortal.confirmUnsendGroupMsg(this.dataset.gid,this.dataset.mid)">Confirmar</button><button type="button" onclick="SapevPortal.cancelUnsendGroupMsg()">No</button></div>`
+            : `<div class="vchat-actions"><button type="button" data-mid="${esc(m.id)}" onclick="SapevPortal.askUnsendGroupMsg(this.dataset.mid)">Anular</button></div>`)
+          : "";
+        return `<div class="vchat-msg ${own ? "own" : ""} ${ret ? "retracted" : ""}">
+          <div class="vchat-meta"><span>${own ? "<b>Vos</b>" : `${catBadgeHtml(m.senderCat, CAT, esc)}<b>${esc(m.senderName || "Voluntario/a")}</b>`}</span><span>${timeAgo(m.at)}</span></div>
+          <div>${ret ? "🚫 Mensaje anulado" : esc(m.t || "")}</div>
+          ${unsend}
+        </div>`;
+      }).join("") || `<p class="hint" style="margin:8px">Aún no hay mensajes en <b>${esc(activeGroup.name || "este grupo")}</b>. ¡Escribí el primero!</p>`;
+
+      rightPane = `<div class="dm-pane-hd" style="justify-content:space-between;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+            <span class="grp-av">${esc(groupInitials(activeGroup.name))}</span>
+            <div style="min-width:0">
+              <b style="color:var(--teal)">${esc(activeGroup.name || "Grupo")}</b>
+              <div class="hint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${mUids.length} miembro(s)${activeGroup.description ? ` · ${esc(activeGroup.description)}` : ""}</div>
+            </div>
+          </div>
+          ${headerActions}
+        </div>
+        ${infoDrawer}
+        <div class="vchat-scroll" id="grp_scroll" style="flex:1;min-height:240px">${msgsHtml}</div>
+        <div class="chat-composer">
+          <input id="grp_in" autocomplete="off" placeholder="Escribí un mensaje al grupo..." value="${esc(ui.drafts.groupMsgText)}" oninput="SapevPortal.setDraft('groupMsgText',this.value)" onkeydown="if(event.key==='Enter')SapevPortal.sendGroupMsg('${esc(activeGroup.id)}')">
+          <button type="button" class="btn v" onclick="SapevPortal.sendGroupMsg('${esc(activeGroup.id)}')">Enviar</button>
+        </div>`;
+    } else {
+      rightPane = `<div style="padding:24px;text-align:center">
+        <p class="hint">${isAdmin ? "Elegí un grupo de la izquierda o tocá <b>+ Nuevo grupo</b> para crear uno con nombre, descripción y miembros específicos." : "Elegí uno de tus grupos de la izquierda para conversar con sus integrantes."}</p>
+        ${isAdmin ? `<button type="button" class="btn v" onclick="SapevPortal.openCreateGroup()">+ Nuevo grupo</button>` : ""}
+      </div>`;
+    }
+
+    return `<div class="card dm-card">
+      <div class="dm-wrap">
+        <aside class="dm-list">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px 8px">
+            <span style="font-weight:700;font-size:12.5px;color:var(--teal)">Grupos (${gList.length})</span>
+            ${isAdmin ? `<button type="button" class="btn v" style="padding:4px 9px;min-height:28px;font-size:11.5px" onclick="SapevPortal.openCreateGroup()">+ Nuevo</button>` : ""}
+          </div>
+          ${groupItems}
+        </aside>
+        <div class="dm-pane">${rightPane}</div>
+      </div>
+    </div>`;
+  }
+
   function renderEditPublicProfile(ctx) {
     const { esc, profiles, user } = ctx;
     const myProf = (profiles || []).find((p) => (p.uid || p.id) === ((user && user.uid) || "")) || {};
@@ -1509,10 +1833,11 @@
     else if (ui.profileSub === "directorio") inner = renderDirectory(ctx);
     else if (ui.profileSub === "mensajes") {
       const modeSwitch = `<div class="soc-filters" style="margin-top:6px">
-        <button type="button" class="soc-chip${ui.msgMode === "dm" ? " on" : ""}" onclick="SapevPortal.setMsgMode('dm')">💬 Mensajes directos (1 a 1)</button>
-        <button type="button" class="soc-chip${ui.msgMode === "group" ? " on" : ""}" onclick="SapevPortal.setMsgMode('group')">👥 Chat grupal de voluntarios</button>
+        <button type="button" class="soc-chip${ui.msgMode === "dm" ? " on" : ""}" onclick="SapevPortal.setMsgMode('dm')">💬 Directos (1 a 1)</button>
+        <button type="button" class="soc-chip${ui.msgMode === "custom" ? " on" : ""}" onclick="SapevPortal.setMsgMode('custom')">🧩 Grupos</button>
+        <button type="button" class="soc-chip${ui.msgMode === "group" ? " on" : ""}" onclick="SapevPortal.setMsgMode('group')">👥 Chat general</button>
       </div>`;
-      inner = modeSwitch + (ui.msgMode === "group" ? (volChatHtml || "") : renderDirectMessages(ctx));
+      inner = modeSwitch + (ui.msgMode === "group" ? (volChatHtml || "") : (ui.msgMode === "custom" ? renderCustomGroups(ctx) : renderDirectMessages(ctx)));
     } else if (ui.profileSub === "editar" && !isStaff) {
       inner = renderEditPublicProfile(ctx);
     }
@@ -1520,16 +1845,19 @@
   }
 
   function renderCalendarSection(ctx) {
-    const { esc, profiles, events, user } = ctx;
+    const { esc, profiles, events, user, app } = ctx;
     const myUid = (user && user.uid) || "";
-    const isAdmin = ctx.scope === "staff" && ctx.staffRole && ctx.staffRole.isAdmin;
+    const isStaff = ctx.scope === "staff";
+    const isAdmin = isStaff && ctx.staffRole && ctx.staffRole.isAdmin;
+    const ownTasks = !isStaff && app && Array.isArray(app.tasks) ? app.tasks : [];
     const d = ui.drafts;
     const y = ui.calYear;
     const m = ui.calMonth;
     const today = todayYmd();
     const viewerTz = getViewerTimeZone(ctx);
     const viewerTzOff = formatUtcOffsetLabel(viewerTz);
-    const allEvs = buildAllEvents(profiles, events, y, undefined, viewerTz).filter((ev) => ui.calFilters[ev.type] !== false);
+    const visibleTypes = EV_TYPES.filter((t) => !(isStaff && t.id === "tarea"));
+    const allEvs = buildAllEvents(profiles, events, y, undefined, viewerTz, ownTasks).filter((ev) => ui.calFilters[ev.type] !== false);
     const evByDate = {};
     for (const ev of allEvs) {
       if (!evByDate[ev.date]) evByDate[ev.date] = [];
@@ -1549,8 +1877,8 @@
       const isSel = ui.calSelectedDate === ymd;
       const chips = dayEvs.slice(0, 2).map((ev) => {
         const tm = typeMeta(ev.type);
-        const label = ev.isBirthday ? ev.title.replace(/^🎂\s*/, "") : (ev.time ? `${ev.time} ${ev.title}` : ev.title);
-        return `<span class="cal-ev-dot" style="background:${tm.color}" title="${esc(ev.title + (ev.time ? ` (${ev.time} hs)` : ""))}">${ev.isBirthday ? "🎂 " : ""}${esc(label.slice(0, 16))}</span>`;
+        const label = ev.isBirthday ? ev.title.replace(/^🎂\s*/, "") : (ev.isTask ? ev.title.replace(/^✅\s*/, "") : (ev.time ? `${ev.time} ${ev.title}` : ev.title));
+        return `<span class="cal-ev-dot" style="background:${tm.color}" title="${esc(ev.title + (ev.time ? ` (${ev.time} hs)` : ""))}">${ev.isBirthday ? "🎂 " : (ev.isTask ? "✅ " : "")}${esc(label.slice(0, 16))}</span>`;
       }).join("");
       const more = dayEvs.length > 2 ? `<span class="cal-more">+${dayEvs.length - 2} más</span>` : "";
       cells.push(`<button type="button" class="cal-cell${isToday ? " today" : ""}${isSel ? " sel" : ""}" onclick="SapevPortal.selectCalDate('${ymd}')"><span class="cal-num">${day}</span>${chips}${more}</button>`);
@@ -1560,11 +1888,16 @@
     const selList = evByDate[selDate] || [];
     const renderEvRow = (ev) => {
       const tm = typeMeta(ev.type);
-      const canDel = !ev.isBirthday && ((myUid && ev.creatorUid === myUid) || isAdmin);
+      const canDel = !ev.isBirthday && !ev.isTask && ((myUid && ev.creatorUid === myUid) || isAdmin);
       const isSelfBday = ev.isBirthday && myUid && ev.uid === myUid;
-      const creatorProf = !ev.isBirthday && ev.creatorUid ? (profiles || []).find((p) => (p.uid || p.id) === ev.creatorUid) : null;
+      const creatorProf = !ev.isBirthday && !ev.isTask && ev.creatorUid ? (profiles || []).find((p) => (p.uid || p.id) === ev.creatorUid) : null;
       const timeMeta = ev.time
-        ? ` · <b>${esc(ev.time)} hs</b> (${esc(shortTzCity(viewerTz))}${ev.tzShifted && ev.origTime ? ` · orig. ${esc(ev.origTime)} hs ${esc(shortTzCity(ev.sourceTz))}` : ""})`
+        ? (ev.isTask
+          ? ` · <b>${esc(ev.time)} hs</b>`
+          : ` · <b>${esc(ev.time)} hs</b> (${esc(shortTzCity(viewerTz))}${ev.tzShifted && ev.origTime ? ` · orig. ${esc(ev.origTime)} hs ${esc(shortTzCity(ev.sourceTz))}` : ""})`)
+        : "";
+      const taskTimerHtml = ev.isTask && ev.startedAt
+        ? ` · ⏱ <span class="task-timer-inline" data-task-timer data-started="${Number(ev.startedAt) || 0}" data-finished="${Number(ev.finishedAt) || 0}" data-status="${esc(ev.taskStatus || "iniciada")}">${taskElapsedText({ startedAt: ev.startedAt, finishedAt: ev.finishedAt, status: ev.taskStatus })}</span>`
         : "";
       const links = ev.isBirthday
         ? `<div class="cal-ev-acts">
@@ -1572,16 +1905,21 @@
             <button type="button" class="org-link" data-name="${esc(ev.displayName || "Voluntario/a")}" onclick="SapevPortal.greetBirthdayInWall(this.dataset.name)">🎉 Saludar en el muro</button>
             ${!isSelfBday && ev.uid ? `<button type="button" class="org-link" data-uid="${esc(ev.uid)}" data-name="${esc(ev.displayName || "Voluntario/a")}" data-cat="${esc(ev.cat || "")}" onclick="SapevPortal.openDm(this.dataset.uid,this.dataset.name,this.dataset.cat)">Mensaje</button>` : ""}
           </div>`
-        : `<div class="cal-ev-acts">
-            <button type="button" class="org-link" data-id="${esc(ev.id)}" onclick="SapevPortal.shareEventInWall(this.dataset.id)">Compartir en Red Social</button>
-            ${creatorProf ? `<button type="button" class="org-link" data-uid="${esc(ev.creatorUid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Ver perfil del autor</button>` : ""}
-          </div>`;
+        : (ev.isTask
+          ? `<div class="cal-ev-acts">
+              <button type="button" class="org-link" onclick="SapevPortal.setTab('tareas')">Ver en Tareas →</button>
+              <span class="hint" style="font-size:11.5px">🔒 Visible solo para vos y RR. HH.</span>
+            </div>`
+          : `<div class="cal-ev-acts">
+              <button type="button" class="org-link" data-id="${esc(ev.id)}" onclick="SapevPortal.shareEventInWall(this.dataset.id)">Compartir en Red Social</button>
+              ${creatorProf ? `<button type="button" class="org-link" data-uid="${esc(ev.creatorUid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Ver perfil del autor</button>` : ""}
+            </div>`);
       return `<div class="cal-ev-row">
         <span class="cal-ev-bar" style="background:${tm.color}"></span>
         ${ev.isBirthday ? avatarHtml(ev.photo, ev.displayName, ev.cat, ctx.CAT, 38, ev.country, ctx.FLAG_IMGS) : ""}
         <div style="flex:1;min-width:0">
           <b>${esc(ev.title)}</b>
-          <div class="hint">${formatYmdEs(ev.date)}${timeMeta} · ${esc(tm.label)}${ev.annual ? " · Anual" : ""}${ev.creatorName ? ` · ${esc(ev.creatorName)}` : ""}</div>
+          <div class="hint">${formatYmdEs(ev.date)}${timeMeta} · ${esc(tm.label)}${taskTimerHtml}${ev.annual ? " · Anual" : ""}${ev.creatorName ? ` · ${esc(ev.creatorName)}` : ""}</div>
           ${ev.description ? `<div style="font-size:13.5px;margin-top:2px">${esc(ev.description)}</div>` : ""}
           ${links}
         </div>
@@ -1603,7 +1941,7 @@
             <div><label>Título</label><input id="ev_title" placeholder="Ej: Reunión mensual de área" value="${esc(d.evTitle)}" oninput="SapevPortal.setDraft('evTitle',this.value)"></div>
             <div><label>Fecha</label><input id="ev_date" type="date" value="${esc(d.evDate || selDate)}" oninput="SapevPortal.setDraft('evDate',this.value)"></div>
             <div><label>Hora (opcional)</label><input id="ev_time" type="time" value="${esc(d.evTime)}" oninput="SapevPortal.setDraft('evTime',this.value)"></div>
-            <div><label>Categoría</label><select id="ev_type" onchange="SapevPortal.setDraft('evType',this.value)">${EV_TYPES.filter((t) => t.id !== "cumple").map((t) => `<option value="${t.id}"${d.evType === t.id ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
+            <div><label>Categoría</label><select id="ev_type" onchange="SapevPortal.setDraft('evType',this.value)">${EV_TYPES.filter((t) => t.id !== "cumple" && t.id !== "tarea").map((t) => `<option value="${t.id}"${d.evType === t.id ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
             <div style="grid-column:1/-1"><label>Huso horario de la hora ingresada</label><select id="ev_tz" onchange="SapevPortal.setDraft('evTz',this.value)">${tzSelectOptions.map(([z, lbl]) => `<option value="${esc(z)}"${formTz === z ? " selected" : ""}>${esc(lbl)}</option>`).join("")}</select><p class="hint" style="margin:4px 0 0">Cada voluntario verá automáticamente el evento ajustado a la hora de su lugar de residencia.</p></div>
           </div>
           <label>Descripción (opcional)</label>
@@ -1618,12 +1956,13 @@
 
     const monthPrefix = `${y}-${pad2(m + 1)}-`;
     const agendaList = allEvs.filter((e) => e.date.startsWith(monthPrefix));
+    if (ownTasks.length) setTimeout(startTaskClock, 0);
 
     return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
       <h2 style="margin:0">Calendario Compartido</h2>
       <button type="button" class="btn v" onclick="SapevPortal.toggleCalAdd()">${ui.calAddOpen ? "Cerrar formulario" : "+ Agregar fecha"}</button>
     </div>
-    <p class="hint" style="margin:4px 0 10px">Los cumpleaños de todos los voluntarios se publican automáticamente en el Calendario y en Red Social (solo día y mes, sin el año). Las horas se muestran según tu residencia: <b>${esc(shortTzCity(viewerTz))} (${esc(viewerTzOff)})</b>.</p>
+    <p class="hint" style="margin:4px 0 10px">Los cumpleaños de todos los voluntarios se publican automáticamente en el Calendario y en Red Social (solo día y mes, sin el año).${!isStaff ? " Tus tareas/actividades personales también se muestran aquí solo para vos." : ""} Las horas se muestran según tu residencia: <b>${esc(shortTzCity(viewerTz))} (${esc(viewerTzOff)})</b>.</p>
     ${ui.notice ? `<div class="ok-b">${esc(ui.notice)}</div>` : ""}
     ${ui.error ? `<div class="err">${esc(ui.error)}</div>` : ""}
     ${addForm}
@@ -1641,7 +1980,7 @@
         </div>
       </div>
       <div class="soc-filters" style="margin:10px 0 12px">
-        ${EV_TYPES.map((t) => `<button type="button" class="soc-chip${ui.calFilters[t.id] !== false ? " on" : ""}" style="${ui.calFilters[t.id] !== false ? `border-color:${t.color};background:${t.color}1a;color:var(--tx)` : ""}" onclick="SapevPortal.toggleCalFilter('${t.id}')"><span class="cal-legend-dot" style="background:${t.color}"></span>${esc(t.label)}</button>`).join("")}
+        ${visibleTypes.map((t) => `<button type="button" class="soc-chip${ui.calFilters[t.id] !== false ? " on" : ""}" style="${ui.calFilters[t.id] !== false ? `border-color:${t.color};background:${t.color}1a;color:var(--tx)` : ""}" onclick="SapevPortal.toggleCalFilter('${t.id}')"><span class="cal-legend-dot" style="background:${t.color}"></span>${esc(t.label)}</button>`).join("")}
       </div>
       ${ui.calView === "mes"
         ? `<div class="cal-dow">${DOW_ES.map((w) => `<div>${w}</div>`).join("")}</div>
@@ -1654,6 +1993,191 @@
     </div>`;
   }
 
+  function renderVolunteerTasksSection(ctx) {
+    const { app, esc } = ctx;
+    const tasks = app && Array.isArray(app.tasks) ? app.tasks : [];
+    const code = (app && app.code) || "";
+    lastTasksByCode[code] = tasks;
+    const pendingCount = tasks.filter((t) => t.status === "iniciada").length;
+    const favorCount = tasks.filter((t) => t.status === "realizada_favor").length;
+    const contraCount = tasks.filter((t) => t.status === "realizada_contra").length;
+    const filtered = ui.taskFilter === "todas" ? tasks : tasks.filter((t) => t.status === ui.taskFilter);
+
+    const banner = pendingCount > 0
+      ? `<div class="task-alert pending"><div><b>🔔 Tenés ${pendingCount} Tarea/Actividad${pendingCount === 1 ? "" : "es"} pendiente${pendingCount === 1 ? "" : "s"}</b><div class="hint" style="margin-top:2px;color:#1e3a8a">Revisá el cronómetro y actualizá el estado cuando finalices cada una.</div></div><button type="button" class="btn l" style="padding:6px 12px;min-height:34px" onclick="SapevPortal.setTaskFilter('iniciada')">Ver pendientes</button></div>`
+      : (tasks.length === 0
+        ? `<div class="task-alert clear"><b>✓ No tenés tareas ni actividades pendientes por el momento.</b></div>`
+        : `<div class="task-alert ok"><b>✓ ¡Excelente! No tenés tareas ni actividades pendientes.</b> Todas tus asignaciones están finalizadas.</div>`);
+
+    const cards = filtered.map((t) => {
+      const st = taskStatusMeta(t.status);
+      const pr = taskPriorityMeta(t.priority);
+      const isRunning = t.status === "iniciada";
+      const draftStatus = Object.prototype.hasOwnProperty.call(ui.drafts.taskStatusById, t.id)
+        ? ui.drafts.taskStatusById[t.id]
+        : (t.status || "iniciada");
+      const draftNote = Object.prototype.hasOwnProperty.call(ui.drafts.taskNoteById, t.id)
+        ? ui.drafts.taskNoteById[t.id]
+        : (t.notes || "");
+      return `<div class="card task-card" style="border-left:4px solid ${st.color}">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div style="min-width:0;flex:1">
+            <h3 style="margin:0;color:var(--teal)">${esc(t.title || "Tarea / Actividad")}</h3>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">
+              <span class="task-badge" style="color:${st.color};background:${st.bg};border-color:${st.bd}">${esc(st.label)}</span>
+              <span class="hint" style="font-size:12px">Prioridad: <b style="color:${pr.color}">${esc(pr.label)}</b></span>
+              ${t.assignedBy ? `<span class="hint" style="font-size:12px">· Asignada por <b>${esc(t.assignedBy)}</b></span>` : ""}
+            </div>
+          </div>
+          <div class="task-timer-box${isRunning ? " running" : ""}">
+            <span class="hint" style="font-size:10.5px;display:block">${isRunning ? "En curso" : "Tiempo total"}</span>
+            <b data-task-timer data-started="${Number(t.startedAt) || 0}" data-finished="${Number(t.finishedAt) || 0}" data-status="${esc(t.status || "iniciada")}">${taskElapsedText(t)}</b>
+          </div>
+        </div>
+        ${t.description ? `<p style="margin:10px 0 8px;white-space:pre-wrap;font-size:14px">${esc(t.description)}</p>` : ""}
+        <div class="task-dates">
+          <span><b>Inicio:</b> ${formatFullDateEs(t.startDate)}${t.startTime ? ` ${esc(t.startTime)} hs` : ""}</span>
+          <span><b>Finalización:</b> ${t.endDate ? `${formatFullDateEs(t.endDate)}${t.endTime ? ` ${esc(t.endTime)} hs` : ""}` : (isRunning ? "En curso" : "Registrada al finalizar")}</span>
+        </div>
+        <div class="task-update-bar">
+          <div style="min-width:190px">
+            <label style="margin-top:0">Estado</label>
+            <select data-id="${esc(t.id)}" onchange="SapevPortal.setVolTaskDraft('${esc(t.id)}','status',this.value)">
+              ${TASK_STATUSES.map((s) => `<option value="${s.id}"${draftStatus === s.id ? " selected" : ""}>${esc(s.label)}</option>`).join("")}
+            </select>
+          </div>
+          <div style="flex:1;min-width:200px">
+            <label style="margin-top:0">Observación / resultado (opcional)</label>
+            <input maxlength="600" placeholder="Comentá avances o el resultado..." value="${esc(draftNote)}" oninput="SapevPortal.setVolTaskDraft('${esc(t.id)}','note',this.value)">
+          </div>
+          <button type="button" class="btn v" style="align-self:flex-end;min-height:42px" data-code="${esc(code)}" data-id="${esc(t.id)}" onclick="SapevPortal.updateVolTaskStatus(this.dataset.code,this.dataset.id)" ${ui.busy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Actualizar"}</button>
+        </div>
+      </div>`;
+    }).join("") || `<div class="card"><p class="hint" style="margin:0">${tasks.length ? "No hay tareas con el estado filtrado." : "Cuando RR. HH. te asigne una tarea o actividad, aparecerá acá y en tu Calendario personal."}</p></div>`;
+
+    setTimeout(startTaskClock, 0);
+
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <h2 style="margin:0">Seguimiento de Tareas / Actividades</h2>
+      <button type="button" class="btn l" style="padding:6px 12px;min-height:36px" onclick="SapevPortal.setTab('calendario')">📅 Ver en Calendario →</button>
+    </div>
+    <p class="hint" style="margin:4px 0 10px">🔒 Este panel es estrictamente personal entre RR. HH. y vos. Ningún otro voluntario puede ver tus tareas ni en este menú ni en el Calendario.</p>
+    ${ui.notice ? `<div class="ok-b">${esc(ui.notice)}</div>` : ""}
+    ${ui.error ? `<div class="err">${esc(ui.error)}</div>` : ""}
+    ${banner}
+    <div class="task-kpi-grid">
+      <div class="task-kpi"><span>Total</span><b>${tasks.length}</b></div>
+      <div class="task-kpi"><span style="color:#2563eb">Pendientes (Iniciada)</span><b style="color:#2563eb">${pendingCount}</b></div>
+      <div class="task-kpi"><span style="color:#0a5a3a">Realizada A Favor</span><b style="color:#0a5a3a">${favorCount}</b></div>
+      <div class="task-kpi"><span style="color:#9b1c1c">Realizada en Contra</span><b style="color:#9b1c1c">${contraCount}</b></div>
+    </div>
+    <div class="soc-filters" style="margin:10px 0 12px">
+      <button type="button" class="soc-chip${ui.taskFilter === "todas" ? " on" : ""}" onclick="SapevPortal.setTaskFilter('todas')">Todas (${tasks.length})</button>
+      ${TASK_STATUSES.map((s) => {
+        const cnt = tasks.filter((t) => t.status === s.id).length;
+        return `<button type="button" class="soc-chip${ui.taskFilter === s.id ? " on" : ""}" onclick="SapevPortal.setTaskFilter('${s.id}')">${esc(s.label)} (${cnt})</button>`;
+      }).join("")}
+    </div>
+    ${cards}`;
+  }
+
+  function renderRhTasksCard(a, isAdmin, cloudBusy, esc, fmt) {
+    const tasksList = Array.isArray(a.tasks) ? a.tasks : [];
+    lastTasksByCode[a.code] = tasksList;
+    const pendingCount = tasksList.filter((t) => t.status === "iniciada").length;
+    const favorCount = tasksList.filter((t) => t.status === "realizada_favor").length;
+    const contraCount = tasksList.filter((t) => t.status === "realizada_contra").length;
+    const d = ui.drafts;
+
+    const rows = tasksList.map((t) => {
+      const isEditing = Boolean(t.id && ui.editTaskCode === a.code && ui.editTaskId === t.id);
+      if (isEditing) {
+        return `<div class="pt-row" style="display:block;background:var(--surf);border:1px solid var(--cel-b);border-radius:10px;padding:12px;margin:8px 0">
+          <div style="font-weight:700;font-size:13px;color:var(--teal);margin-bottom:8px">Editar Tarea / Actividad</div>
+          <div class="g">
+            <div><label style="margin-top:0">Título</label><input id="etk_title" maxlength="160" value="${esc(d.editTaskTitle)}" oninput="SapevPortal.setDraft('editTaskTitle',this.value)"></div>
+            <div><label style="margin-top:0">Estado</label><select id="etk_status" onchange="SapevPortal.setDraft('editTaskStatus',this.value)">${TASK_STATUSES.map((s) => `<option value="${s.id}"${d.editTaskStatus === s.id ? " selected" : ""}>${esc(s.label)}</option>`).join("")}</select></div>
+            <div><label style="margin-top:0">Prioridad</label><select id="etk_prio" onchange="SapevPortal.setDraft('editTaskPriority',this.value)">${TASK_PRIORITIES.map((p) => `<option value="${p.id}"${d.editTaskPriority === p.id ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
+            <div><label style="margin-top:0">Fecha de Inicio</label><input id="etk_sdate" type="date" value="${esc(d.editTaskStartDate)}" oninput="SapevPortal.setDraft('editTaskStartDate',this.value)"></div>
+            <div><label style="margin-top:0">Hora de Inicio</label><input id="etk_stime" type="time" value="${esc(d.editTaskStartTime)}" oninput="SapevPortal.setDraft('editTaskStartTime',this.value)"></div>
+            <div><label style="margin-top:0">Fecha de Finalización (opcional)</label><input id="etk_edate" type="date" value="${esc(d.editTaskEndDate)}" oninput="SapevPortal.setDraft('editTaskEndDate',this.value)"></div>
+            <div><label style="margin-top:0">Hora de Finalización (opcional)</label><input id="etk_etime" type="time" value="${esc(d.editTaskEndTime)}" oninput="SapevPortal.setDraft('editTaskEndTime',this.value)"></div>
+          </div>
+          <label>Descripción</label>
+          <textarea id="etk_desc" maxlength="1200" style="min-height:66px" oninput="SapevPortal.setDraft('editTaskDesc',this.value)">${esc(d.editTaskDesc)}</textarea>
+          <label>Observación / resultado</label>
+          <input id="etk_notes" maxlength="600" value="${esc(d.editTaskNotes)}" oninput="SapevPortal.setDraft('editTaskNotes',this.value)">
+          <div class="row" style="justify-content:flex-start;margin-top:10px">
+            <button type="button" class="btn v" data-code="${esc(a.code)}" data-id="${esc(t.id)}" onclick="SapevPortal.saveEditTask(this.dataset.code,this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Guardar cambios"}</button>
+            <button type="button" class="btn l" onclick="SapevPortal.cancelEditTask()" ${ui.busy ? "disabled" : ""}>Cancelar</button>
+            ${ui.delTaskConfirm === t.id
+              ? `<button type="button" class="btn r" data-code="${esc(a.code)}" data-id="${esc(t.id)}" onclick="SapevPortal.confirmDelTask(this.dataset.code,this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>Sí, eliminar</button><button type="button" class="btn l" onclick="SapevPortal.cancelDelTask()">No</button>`
+              : `<button type="button" class="btn r" data-id="${esc(t.id)}" onclick="SapevPortal.askDelTask(this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>Eliminar</button>`}
+          </div>
+        </div>`;
+      }
+      const st = taskStatusMeta(t.status);
+      const pr = taskPriorityMeta(t.priority);
+      const isRunning = t.status === "iniciada";
+      return `<div class="pt-row" style="align-items:flex-start">
+        <div style="flex:1;min-width:220px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <span class="task-badge" style="color:${st.color};background:${st.bg};border-color:${st.bd}">${esc(st.label)}</span>
+            <b style="color:var(--teal)">${esc(t.title || "")}</b>
+            <span class="hint" style="font-size:11.5px">· Prioridad <b style="color:${pr.color}">${esc(pr.label)}</b></span>
+          </div>
+          ${t.description ? `<div style="font-size:13px;margin-top:4px;white-space:pre-wrap">${esc(t.description)}</div>` : ""}
+          <div class="hint" style="margin-top:4px">
+            Inicio: ${formatFullDateEs(t.startDate)}${t.startTime ? ` ${esc(t.startTime)} hs` : ""}
+            · Fin: ${t.endDate ? `${formatFullDateEs(t.endDate)}${t.endTime ? ` ${esc(t.endTime)} hs` : ""}` : (isRunning ? "En curso" : "—")}
+            · ⏱ <b data-task-timer data-started="${Number(t.startedAt) || 0}" data-finished="${Number(t.finishedAt) || 0}" data-status="${esc(t.status || "iniciada")}">${taskElapsedText(t)}</b>
+          </div>
+          ${t.notes ? `<div class="hint" style="margin-top:2px">Obs.: ${esc(t.notes)}</div>` : ""}
+        </div>
+        <div class="hint" style="text-align:right;white-space:nowrap">
+          ${esc(t.assignedBy || "RR. HH.")}<br>
+          <button type="button" class="org-link" style="font-size:11.5px;padding:0" data-code="${esc(a.code)}" data-id="${esc(t.id)}" onclick="SapevPortal.startEditTask(this.dataset.code,this.dataset.id)">Editar</button>
+          ${ui.delTaskConfirm === t.id
+            ? ` · <button type="button" class="btn r" style="padding:2px 8px;min-height:26px;font-size:11.5px" data-code="${esc(a.code)}" data-id="${esc(t.id)}" onclick="SapevPortal.confirmDelTask(this.dataset.code,this.dataset.id)">Sí, eliminar</button> <button type="button" class="btn l" style="padding:2px 8px;min-height:26px;font-size:11.5px" onclick="SapevPortal.cancelDelTask()">No</button>`
+            : ` · <button type="button" class="doc-rm" data-id="${esc(t.id)}" onclick="SapevPortal.askDelTask(this.dataset.id)">Eliminar</button>`}
+        </div>
+      </div>`;
+    }).join("") || `<p class="hint">Todavía no se asignaron tareas ni actividades a este voluntario.</p>`;
+
+    setTimeout(startTaskClock, 0);
+
+    return `<div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <h3 style="margin:0">Seguimiento de Tareas / Actividades (personal)</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <span class="pill" style="background:#eff6ff;color:#2563eb;border-color:#bfdbfe">Iniciada: ${pendingCount}</span>
+          <span class="pill" style="background:#e3f6ec;color:#0a5a3a;border-color:#a7f3d0">A Favor: ${favorCount}</span>
+          <span class="pill" style="background:#fde8e8;color:#9b1c1c;border-color:#fecaca">En Contra: ${contraCount}</span>
+        </div>
+      </div>
+      <p class="hint" style="margin:4px 0 10px">Las tareas asignadas aparecen únicamente en el menú <b>Tareas</b> y en el <b>Calendario personal</b> de este voluntario.</p>
+      <div class="pt-form">
+        <div class="g">
+          <div><label style="margin-top:0">Título</label><input id="tk_title" maxlength="160" placeholder="Ej: Elaborar informe mensual" value="${esc(d.taskTitle)}" oninput="SapevPortal.setDraft('taskTitle',this.value)"></div>
+          <div><label style="margin-top:0">Estado</label><select id="tk_status" onchange="SapevPortal.setDraft('taskStatus',this.value)">${TASK_STATUSES.map((s) => `<option value="${s.id}"${d.taskStatus === s.id ? " selected" : ""}>${esc(s.label)}</option>`).join("")}</select></div>
+          <div><label style="margin-top:0">Prioridad</label><select id="tk_prio" onchange="SapevPortal.setDraft('taskPriority',this.value)">${TASK_PRIORITIES.map((p) => `<option value="${p.id}"${d.taskPriority === p.id ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
+          <div><label style="margin-top:0">Fecha de Inicio</label><input id="tk_sdate" type="date" value="${esc(d.taskStartDate || todayYmd())}" oninput="SapevPortal.setDraft('taskStartDate',this.value)"></div>
+          <div><label style="margin-top:0">Hora de Inicio</label><input id="tk_stime" type="time" value="${esc(d.taskStartTime || nowHm())}" oninput="SapevPortal.setDraft('taskStartTime',this.value)"></div>
+          <div><label style="margin-top:0">Fecha de Finalización (opcional)</label><input id="tk_edate" type="date" value="${esc(d.taskEndDate)}" oninput="SapevPortal.setDraft('taskEndDate',this.value)"></div>
+          <div><label style="margin-top:0">Hora de Finalización (opcional)</label><input id="tk_etime" type="time" value="${esc(d.taskEndTime)}" oninput="SapevPortal.setDraft('taskEndTime',this.value)"></div>
+        </div>
+        <label>Descripción</label>
+        <textarea id="tk_desc" maxlength="1200" style="min-height:68px" placeholder="Indicaciones, objetivos y criterios de entrega..." oninput="SapevPortal.setDraft('taskDesc',this.value)">${esc(d.taskDesc)}</textarea>
+        <label>Observación inicial (opcional)</label>
+        <input id="tk_notes" maxlength="600" placeholder="Detalle adicional..." value="${esc(d.taskNotes)}" oninput="SapevPortal.setDraft('taskNotes',this.value)">
+        <div class="row" style="justify-content:flex-start;margin-top:10px">
+          <button type="button" class="btn v" data-code="${esc(a.code)}" onclick="SapevPortal.addTask(this.dataset.code)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "+ Asignar tarea / actividad"}</button>
+        </div>
+      </div>
+      <div style="margin-top:12px">${rows}</div>
+    </div>`;
+  }
+
   function renderPrincipalSection(ctx) {
     const { app, profiles, posts, events, esc, fmt, CAT, FLAG_IMGS, credCardHtml } = ctx;
     const f = (app && app.f) || {};
@@ -1663,7 +2187,9 @@
     const tenure = calcTenureMonths(app);
     const eligible = totalPts >= CERT_MIN_POINTS && tenure >= CERT_MIN_MONTHS;
     const viewerTz = getViewerTimeZone(ctx);
-    const ups = upcomingEvents(profiles, events, 30, viewerTz);
+    const ownTasks = app && Array.isArray(app.tasks) ? app.tasks : [];
+    const pendingTasksCount = ownTasks.filter((t) => t.status === "iniciada").length;
+    const ups = upcomingEvents(profiles, events, 30, viewerTz, ownTasks);
     const recentPosts = (posts || []).slice(0, 3);
     const roleLines = String((app && app.cargos) || "").split("\n").map((s) => s.trim()).filter(Boolean);
 
@@ -1685,6 +2211,10 @@
         </div>
         <div class="m">${eligible ? `✓ ¡Cumplís los requisitos para el Certificado (${totalPts} puntos y ${tenure} meses de antigüedad)! Podés seguir sumando puntos sin tope.` : "Bienvenido/a a tu panel de «Mi cuenta». Consultá el organigrama, conectá con la comunidad y revisá tus próximos eventos."}</div>
       </div>
+
+      ${pendingTasksCount > 0
+        ? `<div class="task-alert pending"><div><b>🔔 Tenés ${pendingTasksCount} Tarea/Actividad${pendingTasksCount === 1 ? "" : "es"} pendiente${pendingTasksCount === 1 ? "" : "s"}</b><div class="hint" style="margin-top:2px;color:#1e3a8a">Seguimiento personal vinculado a tu Calendario.</div></div><button type="button" class="btn v" style="padding:6px 12px;min-height:34px" onclick="SapevPortal.setTab('tareas')">Ir a Tareas →</button></div>`
+        : `<div class="task-alert clear" style="padding:10px 14px"><span>✓ Sin tareas ni actividades pendientes.</span><button type="button" class="org-link" onclick="SapevPortal.setTab('tareas')">Ver Tareas →</button></div>`}
 
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -1712,7 +2242,7 @@
           <div style="margin-top:10px">
             ${ups.map((ev) => ev.isBirthday
               ? `<div class="dash-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span><b>${formatYmdEs(ev.date)}</b> · ${esc(ev.title)}</span><span style="display:flex;gap:6px"><button type="button" class="org-link" style="font-size:11.5px" data-uid="${esc(ev.uid || "")}" onclick="SapevPortal.openProfile(this.dataset.uid)">Perfil</button><button type="button" class="org-link" style="font-size:11.5px" data-name="${esc(ev.displayName || "Voluntario/a")}" onclick="SapevPortal.greetBirthdayInWall(this.dataset.name)">Saludar</button></span></div>`
-              : `<div class="dash-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span><b>${formatYmdEs(ev.date)}</b>${ev.time ? ` · ${esc(ev.time)} hs` : ""} · ${esc(ev.title)}</span><button type="button" class="org-link" style="font-size:11.5px" data-date="${esc(ev.date)}" onclick="SapevPortal.openCalendarDate(this.dataset.date)">Ver</button></div>`).join("") || `<p class="hint" style="margin:0">No hay eventos en los próximos 30 días.</p>`}
+              : `<div class="dash-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span><b>${formatYmdEs(ev.date)}</b>${ev.time ? ` · ${esc(ev.time)} hs` : ""} · ${esc(ev.title)}</span><button type="button" class="org-link" style="font-size:11.5px" ${ev.isTask ? `onclick="SapevPortal.setTab('tareas')"` : `data-date="${esc(ev.date)}" onclick="SapevPortal.openCalendarDate(this.dataset.date)"`}>Ver</button></div>`).join("") || `<p class="hint" style="margin:0">No hay eventos en los próximos 30 días.</p>`}
           </div>
         </div>
         <div class="card" style="margin:0">
@@ -1735,11 +2265,13 @@
     const { app, esc, CAT, FLAG_IMGS, misDatosHtml, applicantBarHtml, bellHtml, switcherHtml } = ctx;
     const f = (app && app.f) || {};
     const fullName = `${f.nom || ""} ${f.ape || ""}`.trim() || "Voluntario/a";
+    const pendingTasks = (app && Array.isArray(app.tasks) ? app.tasks : []).filter((t) => t.status === "iniciada").length;
     const menu = [
       { id: "principal", icon: "🏠", label: "Principal" },
       { id: "organigrama", icon: "🏛️", label: "Organigrama" },
       { id: "perfil", icon: "💬", label: "Mi Perfil" },
       { id: "calendario", icon: "📅", label: "Calendario" },
+      { id: "tareas", icon: "✅", label: "Tareas", badge: pendingTasks },
       { id: "datos", icon: "📋", label: "Mis Datos" },
     ];
 
@@ -1748,12 +2280,16 @@
     else if (ui.portalTab === "organigrama") content = renderOrganigramaView(ctx, false);
     else if (ui.portalTab === "perfil") content = renderSocialSection(ctx);
     else if (ui.portalTab === "calendario") content = renderCalendarSection(ctx);
+    else if (ui.portalTab === "tareas") content = renderVolunteerTasksSection(ctx);
     else content = `${bellHtml || ""}${switcherHtml || ""}${misDatosHtml || ""}`;
 
     if (ui.portalTab === "principal") {
       setTimeout(startClock, 0);
     } else {
       stopClock();
+    }
+    if (ui.portalTab !== "tareas" && ui.portalTab !== "calendario") {
+      stopTaskClock();
     }
 
     return `${applicantBarHtml || ""}
@@ -1767,7 +2303,7 @@
             </div>
           </div>
           <div class="portal-nav">
-            ${menu.map((it) => `<button type="button" class="portal-nav-btn${ui.portalTab === it.id ? " on" : ""}" onclick="SapevPortal.setTab('${it.id}')"><span class="portal-nav-ic">${it.icon}</span><span>${it.label}</span></button>`).join("")}
+            ${menu.map((it) => `<button type="button" class="portal-nav-btn${ui.portalTab === it.id ? " on" : ""}" onclick="SapevPortal.setTab('${it.id}')"><span class="portal-nav-ic">${it.icon}</span><span style="flex:1;text-align:left">${it.label}</span>${it.badge ? `<span class="portal-nav-badge">${it.badge}</span>` : ""}</button>`).join("")}
           </div>
         </aside>
         <div class="portal-main">${content}</div>
@@ -1813,6 +2349,8 @@
   // API pública expuesta a index.html
   window.SapevPortal = {
     MERIT_REASONS,
+    TASK_STATUSES,
+    TASK_PRIORITIES,
     ORG_UNITS,
     BASE_AUTHORITIES,
     CERT_MIN_POINTS,
@@ -1822,11 +2360,15 @@
     isCertEligible,
     renderPortalShell,
     renderRhMeritCard,
+    renderRhTasksCard,
     renderRhOrganigramaCard,
     renderSocialSection,
     renderCalendarSection,
+    renderCustomGroups,
+    renderVolunteerTasksSection,
     resetState,
     stopClock,
+    stopTaskClock,
     getState: () => ui,
     setContext: (ctx) => { lastCtx = ctx; },
 
@@ -2569,6 +3111,408 @@
           : "Las autoridades base ya estaban cargadas en el Organigrama.";
       } catch (e) {
         ui.error = e instanceof Error ? e.message : "No se pudieron cargar las autoridades base.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
+    },
+    // ---- Grupos personalizados estilo WhatsApp (gestión exclusiva C1) ----
+    selectGroup(gid) {
+      ui.activeGroupId = gid || "";
+      ui.groupCreateOpen = false;
+      ui.groupEditOpen = false;
+      ui.groupInfoOpen = false;
+      ui.groupDelConfirm = "";
+      ui.groupMsgUnsendConfirm = "";
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx && lastCtx.onSelectGroup) lastCtx.onSelectGroup(ui.activeGroupId);
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    openCreateGroup() {
+      ui.groupCreateOpen = true;
+      ui.groupEditOpen = false;
+      ui.groupInfoOpen = false;
+      ui.groupDelConfirm = "";
+      ui.groupMemberSearch = "";
+      ui.drafts.groupName = "";
+      ui.drafts.groupDesc = "";
+      ui.drafts.groupMembers = [];
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    startEditGroup(gid) {
+      if (!lastCtx) return;
+      const g = (lastCtx.groups || []).find((x) => x.id === gid);
+      if (!g) return;
+      const myUid = (lastCtx.user && lastCtx.user.uid) || "";
+      ui.activeGroupId = g.id;
+      ui.groupEditOpen = true;
+      ui.groupCreateOpen = false;
+      ui.groupInfoOpen = false;
+      ui.groupMemberSearch = "";
+      ui.drafts.groupName = g.name || "";
+      ui.drafts.groupDesc = g.description || "";
+      ui.drafts.groupMembers = (Array.isArray(g.memberUids) ? g.memberUids : []).filter((u) => u && u !== myUid);
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+    },
+    cancelGroupForm() {
+      ui.groupCreateOpen = false;
+      ui.groupEditOpen = false;
+      ui.groupMemberSearch = "";
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    toggleGroupInfo() {
+      ui.groupInfoOpen = !ui.groupInfoOpen;
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    setGroupMemberSearch(val) {
+      ui.groupMemberSearch = String(val || "");
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    toggleGroupMember(uid) {
+      if (!uid) return;
+      const cur = new Set(Array.isArray(ui.drafts.groupMembers) ? ui.drafts.groupMembers : []);
+      if (cur.has(uid)) cur.delete(uid);
+      else cur.add(uid);
+      ui.drafts.groupMembers = Array.from(cur);
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    selectAllVisibleGroupMembers() {
+      if (!lastCtx) return;
+      const myUid = (lastCtx.user && lastCtx.user.uid) || "";
+      const mq = String(ui.groupMemberSearch || "").trim().toLowerCase();
+      const cur = new Set(Array.isArray(ui.drafts.groupMembers) ? ui.drafts.groupMembers : []);
+      for (const p of lastCtx.profiles || []) {
+        const uid = p.uid || p.id || "";
+        if (!uid || (myUid && uid === myUid)) continue;
+        if (mq && ![p.displayName, p.cargos, p.cup, p.city].join(" ").toLowerCase().includes(mq)) continue;
+        cur.add(uid);
+      }
+      ui.drafts.groupMembers = Array.from(cur);
+      if (lastCtx.onRender) lastCtx.onRender(true);
+    },
+    clearGroupMembers() {
+      ui.drafts.groupMembers = [];
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    async saveCustomGroup() {
+      if (!lastCtx || !lastCtx.cloud) return;
+      const name = String(ui.drafts.groupName || "").trim();
+      if (!name) return setNotice("", "Ingresá un nombre para el grupo.");
+      const myUid = (lastCtx.user && lastCtx.user.uid) || "";
+      const me = getMeMeta(lastCtx);
+      const selectedUids = Array.isArray(ui.drafts.groupMembers) ? ui.drafts.groupMembers : [];
+      const memberNames = {};
+      const memberCats = {};
+      const allProfiles = lastCtx.profiles || [];
+      if (myUid) {
+        memberNames[myUid] = me.displayName || (lastCtx.staffRole && lastCtx.staffRole.staffCup) || "C1-ADMIN";
+        memberCats[myUid] = me.cat || "1";
+      }
+      for (const uid of selectedUids) {
+        const p = allProfiles.find((x) => (x.uid || x.id) === uid);
+        memberNames[uid] = (p && p.displayName) || "Voluntario/a";
+        memberCats[uid] = (p && p.cat) || "";
+      }
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        if (ui.groupEditOpen && ui.activeGroupId) {
+          const existing = (lastCtx.groups || []).find((g) => g.id === ui.activeGroupId);
+          const mergedNames = { ...(existing && existing.memberNames ? existing.memberNames : {}), ...memberNames };
+          const mergedCats = { ...(existing && existing.memberCats ? existing.memberCats : {}), ...memberCats };
+          await lastCtx.cloud.updateCustomGroup(ui.activeGroupId, {
+            name,
+            description: ui.drafts.groupDesc || "",
+            memberUids: selectedUids,
+            memberNames: mergedNames,
+            memberCats: mergedCats,
+            createdByUid: (existing && existing.createdByUid) || myUid,
+          }, lastCtx.scope);
+          ui.groupEditOpen = false;
+          ui.notice = `Grupo «${name}» actualizado.`;
+        } else {
+          const newId = await lastCtx.cloud.createCustomGroup({
+            name,
+            description: ui.drafts.groupDesc || "",
+            memberUids: selectedUids,
+            memberNames,
+            memberCats,
+            creatorName: me.displayName,
+          }, lastCtx.scope);
+          ui.groupCreateOpen = false;
+          ui.activeGroupId = newId || "";
+          if (newId && lastCtx.onSelectGroup) lastCtx.onSelectGroup(newId);
+          ui.notice = `Grupo «${name}» creado.`;
+        }
+        ui.drafts.groupName = "";
+        ui.drafts.groupDesc = "";
+        ui.drafts.groupMembers = [];
+        ui.groupMemberSearch = "";
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "No se pudo guardar el grupo.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
+    },
+    askDelGroup(gid) { ui.groupDelConfirm = gid; if (lastCtx && lastCtx.onRender) lastCtx.onRender(true); },
+    cancelDelGroup() { ui.groupDelConfirm = ""; if (lastCtx && lastCtx.onRender) lastCtx.onRender(true); },
+    async confirmDelGroup(gid) {
+      if (!lastCtx || !lastCtx.cloud) return;
+      ui.groupDelConfirm = "";
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        await lastCtx.cloud.deleteCustomGroup(gid);
+        if (ui.activeGroupId === gid) {
+          ui.activeGroupId = "";
+          if (lastCtx.onSelectGroup) lastCtx.onSelectGroup("");
+        }
+        ui.notice = "Grupo eliminado.";
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "No se pudo eliminar el grupo.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
+    },
+    async sendGroupMsg(gid) {
+      if (!lastCtx || !lastCtx.cloud || !gid) return;
+      const text = String(ui.drafts.groupMsgText || "").trim();
+      if (!text) return;
+      const me = getMeMeta(lastCtx);
+      ui.drafts.groupMsgText = "";
+      try {
+        await lastCtx.cloud.sendCustomGroupMessage(gid, text, me.displayName, me.cat, lastCtx.scope);
+        if (lastCtx.onRender) lastCtx.onRender(true);
+      } catch (e) {
+        ui.drafts.groupMsgText = text;
+        setNotice("", e instanceof Error ? e.message : "No se pudo enviar el mensaje.");
+      }
+    },
+    askUnsendGroupMsg(mid) { ui.groupMsgUnsendConfirm = mid; if (lastCtx && lastCtx.onRender) lastCtx.onRender(true); },
+    cancelUnsendGroupMsg() { ui.groupMsgUnsendConfirm = ""; if (lastCtx && lastCtx.onRender) lastCtx.onRender(true); },
+    async confirmUnsendGroupMsg(gid, mid) {
+      if (!lastCtx || !lastCtx.cloud) return;
+      ui.groupMsgUnsendConfirm = "";
+      try {
+        await lastCtx.cloud.retractCustomGroupMessage(gid, mid, lastCtx.scope);
+        if (lastCtx.onRender) lastCtx.onRender(true);
+      } catch (e) {
+        setNotice("", e instanceof Error ? e.message : "No se pudo anular el mensaje.");
+      }
+    },
+
+    // ---- Seguimiento de Tareas / Actividades (RR. HH. + voluntario individual) ----
+    setTaskFilter(f) {
+      ui.taskFilter = f || "todas";
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    setVolTaskDraft(taskId, field, val) {
+      if (field === "status") ui.drafts.taskStatusById[taskId] = val;
+      if (field === "note") ui.drafts.taskNoteById[taskId] = val;
+    },
+    async updateVolTaskStatus(code, taskId) {
+      if (!lastCtx || !lastCtx.cloud || !code || !taskId) return;
+      const list = lastTasksByCode[code] || [];
+      const cur = list.find((t) => t && t.id === taskId);
+      if (!cur) return;
+      const nextStatus = Object.prototype.hasOwnProperty.call(ui.drafts.taskStatusById, taskId)
+        ? ui.drafts.taskStatusById[taskId]
+        : (cur.status || "iniciada");
+      const nextNote = Object.prototype.hasOwnProperty.call(ui.drafts.taskNoteById, taskId)
+        ? ui.drafts.taskNoteById[taskId]
+        : (cur.notes || "");
+      const me = getMeMeta(lastCtx);
+      const patch = { status: nextStatus, notes: nextNote };
+      if (nextStatus === "iniciada") {
+        patch.endDate = "";
+        patch.endTime = "";
+        patch.finishedAt = 0;
+      } else if (cur.status === "iniciada" || !Number(cur.finishedAt)) {
+        patch.endDate = todayYmd();
+        patch.endTime = nowHm();
+        patch.finishedAt = Date.now();
+      } else {
+        patch.endDate = cur.endDate || todayYmd();
+        patch.endTime = cur.endTime || "";
+        patch.finishedAt = Number(cur.finishedAt) || Date.now();
+      }
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        await lastCtx.cloud.updateTask(code, taskId, patch, me.displayName || "Voluntario/a", "applicant");
+        delete ui.drafts.taskStatusById[taskId];
+        delete ui.drafts.taskNoteById[taskId];
+        ui.notice = `Tarea actualizada a «${taskStatusMeta(nextStatus).label}».`;
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "No se pudo actualizar la tarea.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
+    },
+    async addTask(code) {
+      if (!lastCtx || !lastCtx.cloud || !code) return;
+      const d = ui.drafts;
+      const title = String(d.taskTitle || "").trim();
+      if (!title) return setNotice("", "Ingresá un título para la tarea o actividad.");
+      const startDate = String(d.taskStartDate || "").trim() || todayYmd();
+      const startTime = String(d.taskStartTime || "").trim() || nowHm();
+      const endDate = String(d.taskEndDate || "").trim();
+      const endTime = String(d.taskEndTime || "").trim();
+      const startedAt = dateTimeToMs(startDate, startTime);
+      const finishedAt = d.taskStatus !== "iniciada"
+        ? (endDate ? Math.max(startedAt, dateTimeToMs(endDate, endTime)) : Date.now())
+        : 0;
+      const uLabel = (lastCtx.staffRole && lastCtx.staffRole.staffCup) || "RR. HH.";
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        await lastCtx.cloud.addTask(code, {
+          title,
+          description: d.taskDesc || "",
+          status: d.taskStatus || "iniciada",
+          priority: d.taskPriority || "media",
+          startDate,
+          startTime,
+          startedAt,
+          endDate,
+          endTime,
+          finishedAt,
+          notes: d.taskNotes || "",
+        }, uLabel);
+        await lastCtx.cloud.addHistory(code, `Tarea asignada: ${title} (${taskStatusMeta(d.taskStatus).label})`, "staff").catch(() => {});
+        await lastCtx.cloud.addAuditLog(uLabel, code, `Asignó tarea — ${title}`).catch(() => {});
+        d.taskTitle = "";
+        d.taskDesc = "";
+        d.taskStatus = "iniciada";
+        d.taskPriority = "media";
+        d.taskStartDate = "";
+        d.taskStartTime = "";
+        d.taskEndDate = "";
+        d.taskEndTime = "";
+        d.taskNotes = "";
+        ui.notice = `Tarea «${title}» asignada. Ya aparece en el menú Tareas y en el Calendario personal del voluntario.`;
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "No se pudo asignar la tarea.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
+    },
+    startEditTask(code, id) {
+      const list = lastTasksByCode[code] || [];
+      const item = list.find((t) => t && t.id === id);
+      if (!item) return;
+      ui.editTaskCode = code;
+      ui.editTaskId = id;
+      ui.delTaskConfirm = "";
+      ui.notice = "";
+      ui.error = "";
+      ui.drafts.editTaskTitle = String(item.title || "");
+      ui.drafts.editTaskDesc = String(item.description || "");
+      ui.drafts.editTaskStatus = item.status || "iniciada";
+      ui.drafts.editTaskPriority = item.priority || "media";
+      ui.drafts.editTaskStartDate = String(item.startDate || todayYmd());
+      ui.drafts.editTaskStartTime = String(item.startTime || "");
+      ui.drafts.editTaskEndDate = String(item.endDate || "");
+      ui.drafts.editTaskEndTime = String(item.endTime || "");
+      ui.drafts.editTaskNotes = String(item.notes || "");
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    cancelEditTask() {
+      ui.editTaskCode = "";
+      ui.editTaskId = "";
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    async saveEditTask(code, id) {
+      if (!lastCtx || !lastCtx.cloud || !code || !id) return;
+      const d = ui.drafts;
+      const title = String(d.editTaskTitle || "").trim();
+      if (!title) return setNotice("", "El título de la tarea no puede quedar vacío.");
+      const startDate = String(d.editTaskStartDate || "").trim() || todayYmd();
+      const startTime = String(d.editTaskStartTime || "").trim();
+      const endDate = String(d.editTaskEndDate || "").trim();
+      const endTime = String(d.editTaskEndTime || "").trim();
+      const startedAt = dateTimeToMs(startDate, startTime);
+      const list = lastTasksByCode[code] || [];
+      const prev = list.find((t) => t && t.id === id) || {};
+      let finishedAt = 0;
+      if (d.editTaskStatus !== "iniciada") {
+        if (endDate) finishedAt = Math.max(startedAt, dateTimeToMs(endDate, endTime));
+        else if (Number(prev.finishedAt) > 0) finishedAt = Math.max(startedAt, Number(prev.finishedAt));
+        else finishedAt = Date.now();
+      }
+      const uLabel = (lastCtx.staffRole && lastCtx.staffRole.staffCup) || "RR. HH.";
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        await lastCtx.cloud.updateTask(code, id, {
+          title,
+          description: d.editTaskDesc || "",
+          status: d.editTaskStatus || "iniciada",
+          priority: d.editTaskPriority || "media",
+          startDate,
+          startTime,
+          startedAt,
+          endDate: d.editTaskStatus === "iniciada" ? endDate : (endDate || todayYmd()),
+          endTime: d.editTaskStatus === "iniciada" ? endTime : (endTime || nowHm()),
+          finishedAt,
+          notes: d.editTaskNotes || "",
+        }, uLabel, "staff");
+        await lastCtx.cloud.addHistory(code, `Tarea editada: ${title} (${taskStatusMeta(d.editTaskStatus).label})`, "staff").catch(() => {});
+        await lastCtx.cloud.addAuditLog(uLabel, code, `Editó tarea — ${title} (${taskStatusMeta(d.editTaskStatus).label})`).catch(() => {});
+        ui.editTaskCode = "";
+        ui.editTaskId = "";
+        ui.notice = `Tarea «${title}» actualizada.`;
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "No se pudo actualizar la tarea.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
+    },
+    askDelTask(id) { ui.delTaskConfirm = id; if (lastCtx && lastCtx.onRender) lastCtx.onRender(true); },
+    cancelDelTask() { ui.delTaskConfirm = ""; if (lastCtx && lastCtx.onRender) lastCtx.onRender(true); },
+    async confirmDelTask(code, id) {
+      if (!lastCtx || !lastCtx.cloud) return;
+      const list = lastTasksByCode[code] || [];
+      const item = list.find((t) => t && t.id === id) || null;
+      const uLabel = (lastCtx.staffRole && lastCtx.staffRole.staffCup) || "RR. HH.";
+      ui.delTaskConfirm = "";
+      if (ui.editTaskCode === code && ui.editTaskId === id) {
+        ui.editTaskCode = "";
+        ui.editTaskId = "";
+      }
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        await lastCtx.cloud.deleteTask(code, id);
+        if (item) {
+          await lastCtx.cloud.addHistory(code, `Tarea eliminada: ${item.title || ""}`, "staff").catch(() => {});
+          await lastCtx.cloud.addAuditLog(uLabel, code, `Eliminó tarea — ${item.title || ""}`).catch(() => {});
+        }
+        ui.notice = "Tarea eliminada.";
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "No se pudo eliminar la tarea.";
       } finally {
         ui.busy = false;
         if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
