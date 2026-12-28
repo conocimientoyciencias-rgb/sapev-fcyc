@@ -1198,12 +1198,12 @@
         <div class="hint" style="font-weight:700;margin-bottom:4px;color:var(--teal)">${ui.editOrgId ? "Editar cargo existente" : "Agregar nuevo cargo"}</div>
         <div class="g">
           <div><label>Área / Departamento</label><select id="org_unit" onchange="SapevPortal.setDraft('orgUnit',this.value)">${unitOpts}</select></div>
-          <div><label>Cargo (ej: Fundador, Director/a, Jefe/a, Miembro)</label><input id="org_role" value="${esc(d.orgRole)}" placeholder="Ej: Director/a" oninput="SapevPortal.setDraft('orgRole',this.value)"></div>
+          <div><label>Cargo (ej: Fundador, Director/a, Jefe/a, Miembro)</label><input id="org_role" autocomplete="off" value="${esc(d.orgRole)}" placeholder="Ej: Director/a" oninput="SapevPortal.setDraft('orgRole',this.value)"></div>
           <div><label>Autocompletar desde voluntario aprobado (opcional)</label><select id="org_vol" onchange="SapevPortal.pickOrgVolunteer(this.value)">${volOpts}</select></div>
-          <div><label>Nombre completo</label><input id="org_name" value="${esc(d.orgName)}" placeholder="Nombre/s y Apellido/s" oninput="SapevPortal.setDraft('orgName',this.value)" ${d.orgVacant ? "disabled" : ""}></div>
+          <div><label>Nombre completo</label><input id="org_name" autocomplete="off" value="${esc(d.orgName)}" placeholder="Nombre/s y Apellido/s" oninput="SapevPortal.setDraft('orgName',this.value)" ${d.orgVacant ? "disabled" : ""}></div>
           <div><label>Categoría</label><select id="org_cat" onchange="SapevPortal.setDraft('orgCat',this.value)">${["","1","2","3","4","5"].map((c) => `<option value="${c}"${String(d.orgCat) === c ? " selected" : ""}>${c ? "C" + c : "CX (sin asignar)"}</option>`).join("")}</select></div>
-          <div><label>N° de C.U.P. (opcional)</label><input id="org_cup" value="${esc(d.orgCup)}" placeholder="Ej: 006" oninput="SapevPortal.setDraft('orgCup',this.value)"></div>
-          <div><label>Orden en el área</label><input id="org_order" type="number" min="0" max="9999" value="${esc(d.orgOrder)}" oninput="SapevPortal.setDraft('orgOrder',this.value)"></div>
+          <div><label>N° de C.U.P. (opcional)</label><input id="org_cup" autocomplete="off" value="${esc(d.orgCup)}" placeholder="Ej: 006" oninput="SapevPortal.setDraft('orgCup',this.value)"></div>
+          <div><label>Orden en el área</label><input id="org_order" autocomplete="off" type="number" min="0" max="9999" value="${esc(d.orgOrder)}" oninput="SapevPortal.setDraft('orgOrder',this.value)"></div>
           <div style="display:flex;align-items:flex-end;padding-bottom:8px"><label class="chk" style="margin:0"><input type="checkbox" ${d.orgVacant ? "checked" : ""} onchange="SapevPortal.setDraft('orgVacant',this.checked,true)"> Marcar como vacante</label></div>
         </div>
         <div class="row" style="justify-content:flex-start">
@@ -1238,7 +1238,7 @@
             <div class="pt-num-wrap">
               <label style="margin-top:0">Puntos</label>
               <div style="display:flex;align-items:center;gap:6px">
-                <input id="ept_val" type="number" min="-100000" max="100000" value="${esc(d.editPtVal)}" oninput="SapevPortal.setDraft('editPtVal',this.value)" style="width:116px;font-weight:700;text-align:center">
+                <input id="ept_val" autocomplete="off" type="number" min="-100000" max="100000" value="${esc(d.editPtVal)}" oninput="SapevPortal.setDraft('editPtVal',this.value)" style="width:116px;font-weight:700;text-align:center">
                 <span style="font-weight:700;color:var(--teal);white-space:nowrap">Ptos.</span>
               </div>
             </div>
@@ -1251,11 +1251,11 @@
           </div>
           <div>
             <label>Tema / motivo del ítem</label>
-            <input id="ept_reason" maxlength="200" placeholder="Escribí o editá el tema de este puntaje..." value="${esc(d.editPtReason)}" oninput="SapevPortal.setDraft('editPtReason',this.value)">
+            <input id="ept_reason" autocomplete="off" maxlength="200" placeholder="Escribí o editá el tema de este puntaje..." value="${esc(d.editPtReason)}" oninput="SapevPortal.setDraft('editPtReason',this.value)">
           </div>
           <div>
             <label>Observación opcional</label>
-            <input id="ept_note" maxlength="500" placeholder="Detalle opcional..." value="${esc(d.editPtNote)}" oninput="SapevPortal.setDraft('editPtNote',this.value)">
+            <input id="ept_note" autocomplete="off" maxlength="500" placeholder="Detalle opcional..." value="${esc(d.editPtNote)}" oninput="SapevPortal.setDraft('editPtNote',this.value)">
           </div>
           <div class="row" style="justify-content:flex-start;margin-top:10px">
             <button type="button" class="btn v" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.saveEditPoint(this.dataset.code,this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Guardar cambios"}</button>
@@ -1323,7 +1323,7 @@
           <div class="pt-num-wrap">
             <label style="margin-top:0">Puntos</label>
             <div style="display:flex;align-items:center;gap:6px">
-              <input id="pt_val" type="number" min="-100000" max="100000" placeholder="___" value="${esc(defaultVal)}" oninput="SapevPortal.setDraft('ptVal',this.value)" style="width:116px;font-weight:700;text-align:center">
+              <input id="pt_val" autocomplete="off" type="number" min="-100000" max="100000" placeholder="___" value="${esc(defaultVal)}" oninput="SapevPortal.setDraft('ptVal',this.value)" style="width:116px;font-weight:700;text-align:center">
               <span style="font-weight:700;color:var(--teal);white-space:nowrap">Ptos.</span>
             </div>
           </div>
@@ -1334,8 +1334,8 @@
             </select>
           </div>
         </div>
-        ${isOtro ? `<div><label>Motivo manual</label><input id="pt_custom" placeholder="Describí el motivo..." value="${esc(d.ptCustom)}" oninput="SapevPortal.setDraft('ptCustom',this.value)"></div>` : ""}
-        <div><label>Observación opcional (ej: N° de Resolución, curso o actividad)</label><input id="pt_note" placeholder="Detalle opcional..." value="${esc(d.ptNote)}" oninput="SapevPortal.setDraft('ptNote',this.value)"></div>
+        ${isOtro ? `<div><label>Motivo manual</label><input id="pt_custom" autocomplete="off" placeholder="Describí el motivo..." value="${esc(d.ptCustom)}" oninput="SapevPortal.setDraft('ptCustom',this.value)"></div>` : ""}
+        <div><label>Observación opcional (ej: N° de Resolución, curso o actividad)</label><input id="pt_note" autocomplete="off" placeholder="Detalle opcional..." value="${esc(d.ptNote)}" oninput="SapevPortal.setDraft('ptNote',this.value)"></div>
         <div class="row" style="justify-content:flex-start;margin-top:10px">
           <button type="button" class="btn v" data-code="${esc(a.code)}" onclick="SapevPortal.addMeritPoint(this.dataset.code)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Agregar puntos"}</button>
         </div>
@@ -1390,7 +1390,7 @@
       </div>
       <div class="soc-comp-tools">
         <select id="soc_tag" onchange="SapevPortal.setDraft('postTag',this.value)" style="width:auto;min-width:140px">${TAGS.map((t) => `<option value="${t.id}"${d.postTag === t.id ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select>
-        <input id="soc_link" placeholder="Enlace opcional (https://...)" value="${esc(d.postLink)}" oninput="SapevPortal.setDraft('postLink',this.value)" style="flex:1;min-width:180px">
+        <input id="soc_link" autocomplete="off" placeholder="Enlace opcional (https://...)" value="${esc(d.postLink)}" oninput="SapevPortal.setDraft('postLink',this.value)" style="flex:1;min-width:180px">
         <label class="btn l" style="margin:0;padding:8px 12px;min-height:38px;cursor:pointer">📷 Imagen<input type="file" accept="image/*" style="display:none" onchange="SapevPortal.pickPostImage(this)"></label>
         <button type="button" class="btn v" onclick="SapevPortal.publishPost()" ${ui.busy ? "disabled" : ""}>${ui.busy ? "Publicando..." : "Publicar"}</button>
       </div>
@@ -1463,7 +1463,7 @@
               </div>`;
             }).join("") || `<p class="hint" style="margin:4px 0">Sé el primero en comentar.</p>`}
             <div class="chat-composer">
-              <input id="cm_${esc(p.id)}" placeholder="Escribí un comentario..." value="${esc((d.commentText && d.commentText[p.id]) || "")}" oninput="SapevPortal.setCommentDraft('${esc(p.id)}',this.value)" onkeydown="if(event.key==='Enter')SapevPortal.addComment('${esc(p.id)}',${Number(p.commentsCount) || 0})">
+              <input id="cm_${esc(p.id)}" autocomplete="off" placeholder="Escribí un comentario..." value="${esc((d.commentText && d.commentText[p.id]) || "")}" oninput="SapevPortal.setCommentDraft('${esc(p.id)}',this.value)" onkeydown="if(event.key==='Enter')SapevPortal.addComment('${esc(p.id)}',${Number(p.commentsCount) || 0})">
               <button type="button" class="btn v" style="padding:8px 12px;min-height:38px" onclick="SapevPortal.addComment('${esc(p.id)}',${Number(p.commentsCount) || 0})">Enviar</button>
             </div>
           </div>`
@@ -1696,7 +1696,7 @@
         <h3 style="margin:0 0 8px;color:var(--teal)">${ui.groupEditOpen ? "Editar grupo" : "Crear nuevo grupo"}</h3>
         <p class="hint" style="margin:0 0 10px">Solo C1 puede crear, editar o eliminar grupos. Tu cuenta C1 se incluye automáticamente para administrar el grupo.</p>
         <label style="margin-top:0">Nombre del grupo</label>
-        <input id="grp_name" maxlength="80" placeholder="Ej: Coordinación Congreso 2027" value="${esc(d.groupName)}" oninput="SapevPortal.setDraft('groupName',this.value)">
+        <input id="grp_name" autocomplete="off" maxlength="80" placeholder="Ej: Coordinación Congreso 2027" value="${esc(d.groupName)}" oninput="SapevPortal.setDraft('groupName',this.value)">
         <label>Descripción personalizada (opcional)</label>
         <textarea id="grp_desc" maxlength="400" style="min-height:64px" placeholder="Propósito del grupo, temas, normas o enlaces..." oninput="SapevPortal.setDraft('groupDesc',this.value)">${esc(d.groupDesc)}</textarea>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px">
@@ -1804,7 +1804,7 @@
       <label>Descripción / sobre mí (máx. 1200 caracteres)</label>
       <textarea id="pr_bio" maxlength="1200" placeholder="Contale a la comunidad qué hacés, qué áreas te apasionan y en qué proyectos participás..." oninput="SapevPortal.setDraft('bio',this.value)">${esc(bioVal)}</textarea>
       <label>Intereses y áreas</label>
-      <input id="pr_int" maxlength="300" placeholder="Ej: Biología, divulgación, programación, educación..." value="${esc(intVal)}" oninput="SapevPortal.setDraft('interests',this.value)">
+      <input id="pr_int" autocomplete="off" maxlength="300" placeholder="Ej: Biología, divulgación, programación, educación..." value="${esc(intVal)}" oninput="SapevPortal.setDraft('interests',this.value)">
       <label>Enlaces públicos (Instagram, LinkedIn, ORCID, etc. — uno por línea)</label>
       <textarea id="pr_lk" maxlength="400" style="min-height:70px" placeholder="https://..." oninput="SapevPortal.setDraft('links',this.value)">${esc(lkVal)}</textarea>
       <div class="info-b" style="margin-top:12px;font-size:13px">🎂 Tu cumpleaños (solo día y mes, sin el año) aparece de forma automática en tu perfil público de Red Social y en el Calendario compartido de voluntarios.</div>
@@ -1938,7 +1938,7 @@
       ? `<div class="card" style="border-color:var(--sal-b)">
           <h3 style="margin-top:0">Agregar fecha al calendario</h3>
           <div class="g">
-            <div><label>Título</label><input id="ev_title" placeholder="Ej: Reunión mensual de área" value="${esc(d.evTitle)}" oninput="SapevPortal.setDraft('evTitle',this.value)"></div>
+            <div><label>Título</label><input id="ev_title" autocomplete="off" placeholder="Ej: Reunión mensual de área" value="${esc(d.evTitle)}" oninput="SapevPortal.setDraft('evTitle',this.value)"></div>
             <div><label>Fecha</label><input id="ev_date" type="date" value="${esc(d.evDate || selDate)}" oninput="SapevPortal.setDraft('evDate',this.value)"></div>
             <div><label>Hora (opcional)</label><input id="ev_time" type="time" value="${esc(d.evTime)}" oninput="SapevPortal.setDraft('evTime',this.value)"></div>
             <div><label>Categoría</label><select id="ev_type" onchange="SapevPortal.setDraft('evType',this.value)">${EV_TYPES.filter((t) => t.id !== "cumple" && t.id !== "tarea").map((t) => `<option value="${t.id}"${d.evType === t.id ? " selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
@@ -2048,7 +2048,7 @@
           </div>
           <div style="flex:1;min-width:200px">
             <label style="margin-top:0">Observación / resultado (opcional)</label>
-            <input maxlength="600" placeholder="Comentá avances o el resultado..." value="${esc(draftNote)}" oninput="SapevPortal.setVolTaskDraft('${esc(t.id)}','note',this.value)">
+            <input id="vtk_n_${esc(t.id)}" name="vtk_n_${esc(t.id)}" autocomplete="off" maxlength="600" placeholder="Comentá avances o el resultado..." value="${esc(draftNote)}" oninput="SapevPortal.setVolTaskDraft('${esc(t.id)}','note',this.value)">
           </div>
           <button type="button" class="btn v" style="align-self:flex-end;min-height:42px" data-code="${esc(code)}" data-id="${esc(t.id)}" onclick="SapevPortal.updateVolTaskStatus(this.dataset.code,this.dataset.id)" ${ui.busy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Actualizar"}</button>
         </div>
@@ -2095,7 +2095,7 @@
         return `<div class="pt-row" style="display:block;background:var(--surf);border:1px solid var(--cel-b);border-radius:10px;padding:12px;margin:8px 0">
           <div style="font-weight:700;font-size:13px;color:var(--teal);margin-bottom:8px">Editar Tarea / Actividad</div>
           <div class="g">
-            <div><label style="margin-top:0">Título</label><input id="etk_title" maxlength="160" value="${esc(d.editTaskTitle)}" oninput="SapevPortal.setDraft('editTaskTitle',this.value)"></div>
+            <div><label style="margin-top:0">Título</label><input id="etk_title" autocomplete="off" maxlength="160" value="${esc(d.editTaskTitle)}" oninput="SapevPortal.setDraft('editTaskTitle',this.value)"></div>
             <div><label style="margin-top:0">Estado</label><select id="etk_status" onchange="SapevPortal.setDraft('editTaskStatus',this.value)">${TASK_STATUSES.map((s) => `<option value="${s.id}"${d.editTaskStatus === s.id ? " selected" : ""}>${esc(s.label)}</option>`).join("")}</select></div>
             <div><label style="margin-top:0">Prioridad</label><select id="etk_prio" onchange="SapevPortal.setDraft('editTaskPriority',this.value)">${TASK_PRIORITIES.map((p) => `<option value="${p.id}"${d.editTaskPriority === p.id ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
             <div><label style="margin-top:0">Fecha de Inicio</label><input id="etk_sdate" type="date" value="${esc(d.editTaskStartDate)}" oninput="SapevPortal.setDraft('editTaskStartDate',this.value)"></div>
@@ -2106,7 +2106,7 @@
           <label>Descripción</label>
           <textarea id="etk_desc" maxlength="1200" style="min-height:66px" oninput="SapevPortal.setDraft('editTaskDesc',this.value)">${esc(d.editTaskDesc)}</textarea>
           <label>Observación / resultado</label>
-          <input id="etk_notes" maxlength="600" value="${esc(d.editTaskNotes)}" oninput="SapevPortal.setDraft('editTaskNotes',this.value)">
+          <input id="etk_notes" autocomplete="off" maxlength="600" value="${esc(d.editTaskNotes)}" oninput="SapevPortal.setDraft('editTaskNotes',this.value)">
           <div class="row" style="justify-content:flex-start;margin-top:10px">
             <button type="button" class="btn v" data-code="${esc(a.code)}" data-id="${esc(t.id)}" onclick="SapevPortal.saveEditTask(this.dataset.code,this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Guardar cambios"}</button>
             <button type="button" class="btn l" onclick="SapevPortal.cancelEditTask()" ${ui.busy ? "disabled" : ""}>Cancelar</button>
@@ -2158,7 +2158,7 @@
       <p class="hint" style="margin:4px 0 10px">Las tareas asignadas aparecen únicamente en el menú <b>Tareas</b> y en el <b>Calendario personal</b> de este voluntario.</p>
       <div class="pt-form">
         <div class="g">
-          <div><label style="margin-top:0">Título</label><input id="tk_title" maxlength="160" placeholder="Ej: Elaborar informe mensual" value="${esc(d.taskTitle)}" oninput="SapevPortal.setDraft('taskTitle',this.value)"></div>
+          <div><label style="margin-top:0">Título</label><input id="tk_title" autocomplete="off" maxlength="160" placeholder="Ej: Elaborar informe mensual" value="${esc(d.taskTitle)}" oninput="SapevPortal.setDraft('taskTitle',this.value)"></div>
           <div><label style="margin-top:0">Estado</label><select id="tk_status" onchange="SapevPortal.setDraft('taskStatus',this.value)">${TASK_STATUSES.map((s) => `<option value="${s.id}"${d.taskStatus === s.id ? " selected" : ""}>${esc(s.label)}</option>`).join("")}</select></div>
           <div><label style="margin-top:0">Prioridad</label><select id="tk_prio" onchange="SapevPortal.setDraft('taskPriority',this.value)">${TASK_PRIORITIES.map((p) => `<option value="${p.id}"${d.taskPriority === p.id ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></div>
           <div><label style="margin-top:0">Fecha de Inicio</label><input id="tk_sdate" type="date" value="${esc(d.taskStartDate || todayYmd())}" oninput="SapevPortal.setDraft('taskStartDate',this.value)"></div>
@@ -2169,7 +2169,7 @@
         <label>Descripción</label>
         <textarea id="tk_desc" maxlength="1200" style="min-height:68px" placeholder="Indicaciones, objetivos y criterios de entrega..." oninput="SapevPortal.setDraft('taskDesc',this.value)">${esc(d.taskDesc)}</textarea>
         <label>Observación inicial (opcional)</label>
-        <input id="tk_notes" maxlength="600" placeholder="Detalle adicional..." value="${esc(d.taskNotes)}" oninput="SapevPortal.setDraft('taskNotes',this.value)">
+        <input id="tk_notes" autocomplete="off" maxlength="600" placeholder="Detalle adicional..." value="${esc(d.taskNotes)}" oninput="SapevPortal.setDraft('taskNotes',this.value)">
         <div class="row" style="justify-content:flex-start;margin-top:10px">
           <button type="button" class="btn v" data-code="${esc(a.code)}" onclick="SapevPortal.addTask(this.dataset.code)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "+ Asignar tarea / actividad"}</button>
         </div>
