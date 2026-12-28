@@ -1,0 +1,5 @@
+node_modules/
+.aistudio/
+public/assets/aistudio/
+.env
+.env.local

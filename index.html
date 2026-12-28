@@ -658,8 +658,8 @@ render();
 })();
 </script>
 <script>render(true);</script>
-<script src="./sapev-portal.js?v=4"></script>
-<script type="module" src="./sapev-firebase.js?v=14" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script src="./sapev-portal.js?v=5"></script>
+<script type="module" src="./sapev-firebase.js?v=15" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -722,6 +722,8 @@ render();
   // Estado sincronizado del portal «Mi cuenta» (Organigrama, Red Social, Calendario, Mensajes 1 a 1)
   let portalSubUid = "";
   let portalStaffSubUid = "";
+  let portalStaffProfilesLoaded = false;
+  let staffProfileSyncedUids = new Set();
   let profileSyncedKey = "";
   let portalProfiles = [];
   let portalOrg = [];
@@ -1051,9 +1053,10 @@ render();
           onProfiles: (l) => {
             portalProfiles = l;
             const mine = l.find((p) => (p.uid || p.id) === wantVolChatUid);
-            if (mine && mine.showBirthday === false && !profileSyncedKey.endsWith("|bfix")) {
+            const needsBdayFix = mine && (mine.showBirthday === false || (!Number(mine.birthMonth) && Boolean(wantOwnApproved.f?.fn)));
+            if (needsBdayFix && !profileSyncedKey.endsWith("|bfix")) {
               profileSyncedKey = `${profileSyncedKey}|bfix`;
-              cloud.syncVolunteerProfile(wantOwnApproved, { showBirthday: true }, "applicant").catch(() => {});
+              cloud.syncVolunteerProfile(wantOwnApproved, mine.showBirthday === false ? { showBirthday: true } : {}, "applicant").catch(() => {});
             }
             if (V.tab === "seg") applyRemoteUpdate(false);
           },
@@ -1079,6 +1082,20 @@ render();
     }
 
     // 2) Suscripcion independiente de Direccion de RR. HH. / C1-ADMIN
+    const autoSyncMissingStaffProfiles = () => {
+      if (!cloud || !staffUser || !staffRole.isStaff || !portalStaffProfilesLoaded || typeof cloud.syncVolunteerProfile !== "function") return;
+      const byUid = new Map(portalStaffProfiles.map((p) => [p.uid || p.id, p]));
+      for (const a of staffApps) {
+        if (!a || a.res !== "ap" || !a.ownerUid) continue;
+        if (staffProfileSyncedUids.has(a.ownerUid)) continue;
+        const p = byUid.get(a.ownerUid);
+        const needsSync = !p || p.showBirthday === false || (!Number(p.birthMonth) && Boolean(a.f?.fn));
+        if (needsSync) {
+          staffProfileSyncedUids.add(a.ownerUid);
+          cloud.syncVolunteerProfile(a, {}, "staff").catch(() => {});
+        }
+      }
+    };
     const wantStaffUid = (staffUser && staffRole.isStaff) ? staffUser.uid : "";
     if (staffListSubUid !== wantStaffUid) {
       staffListSubUid = wantStaffUid;
@@ -1091,12 +1108,15 @@ render();
       remoteVolChatStaff = [];
       remoteAudit = [];
       staffDetailCache = {};
+      portalStaffProfilesLoaded = false;
+      staffProfileSyncedUids = new Set();
       cloud.clearStaffSubscriptions();
       if (wantStaffUid) {
         cloud.subscribeStaffApplications(
           (list, meta) => {
             staffApps = list;
             staffHasMore = Boolean(meta && meta.hasMore);
+            autoSyncMissingStaffProfiles();
             if (V.tab === "rh") applyRemoteUpdate(false);
           },
           () => { staffErr = "No se pudieron cargar las postulaciones de la nube."; if (V.tab === "rh") render(true); },
@@ -1115,7 +1135,12 @@ render();
         if (typeof cloud.subscribePortalData === "function") {
           portalStaffSubUid = wantStaffUid;
           cloud.subscribePortalData({
-            onProfiles: (l) => { portalStaffProfiles = l; if (V.tab === "rh") applyRemoteUpdate(false); },
+            onProfiles: (l) => {
+              portalStaffProfiles = l;
+              portalStaffProfilesLoaded = true;
+              autoSyncMissingStaffProfiles();
+              if (V.tab === "rh") applyRemoteUpdate(false);
+            },
             onOrganigrama: (l) => { portalStaffOrg = l; if (V.tab === "rh") applyRemoteUpdate(false); },
             onPosts: (l) => { portalStaffPosts = l; if (V.tab === "rh") applyRemoteUpdate(false); },
             onEvents: (l) => { portalStaffEvents = l; if (V.tab === "rh") applyRemoteUpdate(false); },
@@ -1124,6 +1149,8 @@ render();
         }
       } else {
         portalStaffSubUid = "";
+        portalStaffProfilesLoaded = false;
+        staffProfileSyncedUids = new Set();
         portalStaffProfiles = [];
         portalStaffOrg = [];
         portalStaffPosts = [];
@@ -2913,6 +2940,10 @@ render();
       if ($("app")) $("app").innerHTML = renderVerifyView();
       return;
     }
+    const prevAct = document.activeElement;
+    const savedSearchFocus = (prevAct && (prevAct.id === "dir_q" || prevAct.id === "dm_q"))
+      ? { id: prevAct.id, start: prevAct.selectionStart, end: prevAct.selectionEnd }
+      : null;
     syncViewData();
     renderOrig(keep);
     const nav = $("nav");
@@ -2976,6 +3007,17 @@ render();
     }
     enhancePasswordInputs();
     flushToasts();
+    if (savedSearchFocus) {
+      const el = $(savedSearchFocus.id);
+      if (el) {
+        el.focus({ preventScroll: true });
+        try {
+          if (typeof savedSearchFocus.start === "number" && typeof savedSearchFocus.end === "number") {
+            el.setSelectionRange(savedSearchFocus.start, savedSearchFocus.end);
+          }
+        } catch (_e) {}
+      }
+    }
     const vcs = $("vcs_" + (V.tab === "rh" ? "staff" : "applicant"));
     if (vcs) vcs.scrollTop = vcs.scrollHeight;
     syncSubscriptions();

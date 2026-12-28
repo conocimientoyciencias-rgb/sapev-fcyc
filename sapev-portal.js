@@ -347,6 +347,7 @@
     openFunciones: {},           // { [unitId]: true }
     socialTagFilter: "",
     dirSearch: "",
+    dmSearch: "",
     viewProfileUid: "",
     expandedPostId: "",
     selectedThreadId: "",
@@ -1271,14 +1272,31 @@
 
   function renderDirectory(ctx) {
     const { esc, CAT, FLAG_IMGS, profiles, user } = ctx;
+    const isStaff = ctx.scope === "staff";
     const myUid = (user && user.uid) || "";
+    const allProfs = (profiles || []).slice().sort((a, b) => String(a.displayName || "").localeCompare(String(b.displayName || ""), "es"));
     const q = ui.dirSearch.trim().toLowerCase();
-    const list = (profiles || []).filter((p) => {
+    const list = allProfs.filter((p) => {
       if (!q) return true;
       const hay = [p.displayName, p.cargos, p.study, p.city, p.interests, p.cup].join(" ").toLowerCase();
       return hay.includes(q);
     });
-    const searchBox = `<div class="card" style="padding:14px 16px"><input id="dir_q" placeholder="Buscar voluntarios por nombre, área, estudio, ciudad o intereses..." value="${esc(ui.dirSearch)}" oninput="SapevPortal.setDirSearch(this.value)"></div>`;
+    const missingApprovedCount = isStaff && Array.isArray(ctx.staffApps)
+      ? ctx.staffApps.filter((a) => a && a.res === "ap" && a.ownerUid && !allProfs.some((p) => (p.uid || p.id) === a.ownerUid)).length
+      : 0;
+    const staffSyncBar = isStaff && Array.isArray(ctx.staffApps)
+      ? `<div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--surf)">
+          <span class="hint" style="margin:0">${missingApprovedCount > 0 ? `Faltan sincronizar <b>${missingApprovedCount}</b> voluntario(s) aprobado(s) al Directorio y Calendario.` : `Todos los voluntarios aprobados con cuenta vinculada están sincronizados (${allProfs.length}).`}</span>
+          <button type="button" class="btn ${missingApprovedCount > 0 ? "v" : "l"}" style="padding:6px 12px;min-height:34px;font-size:12.5px" onclick="SapevPortal.syncAllApprovedProfiles()" ${ui.busy ? "disabled" : ""}>${ui.busy ? "Sincronizando..." : "Sincronizar voluntarios aprobados"}</button>
+        </div>`
+      : "";
+    const searchBox = `<div class="card" style="padding:14px 16px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="dir_q" type="search" name="sapev_volunteer_lookup" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" style="flex:1;min-width:200px" placeholder="Buscar voluntarios por nombre, área, estudio, ciudad o intereses..." value="${esc(ui.dirSearch)}" oninput="SapevPortal.setDirSearch(this.value)">
+        ${ui.dirSearch ? `<button type="button" class="btn l" style="padding:6px 12px;min-height:38px" onclick="SapevPortal.setDirSearch('')">Limpiar</button>` : ""}
+      </div>
+      <div class="hint" style="margin-top:6px">Mostrando <b>${list.length}</b> de <b>${allProfs.length}</b> voluntario(s) en la comunidad.</div>
+    </div>`;
     const cards = list.map((p) => {
       const uid = p.uid || p.id || "";
       const isSelf = myUid && uid === myUid;
@@ -1296,8 +1314,8 @@
           </div>
         </div>
       </div>`;
-    }).join("") || `<div class="card"><p class="hint" style="margin:0">No se encontraron voluntarios con ese criterio.</p></div>`;
-    return searchBox + `<div class="dir-grid">${cards}</div>`;
+    }).join("") || `<div class="card"><p class="hint" style="margin:0">${q ? "No se encontraron voluntarios con ese criterio." : "Todavía no hay otros voluntarios sincronizados en el Directorio."}</p></div>`;
+    return staffSyncBar + searchBox + `<div class="dir-grid">${cards}</div>`;
   }
 
   function renderDirectMessages(ctx) {
@@ -1327,7 +1345,29 @@
           <div class="hint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.lastMsgText || "Sin mensajes aún")}</div>
         </div>
       </button>`;
-    }).join("") || `<p class="hint" style="padding:10px;margin:0">Todavía no tenés chats directos. Elegí un compañero en <b>Directorio</b> u <b>Organigrama</b> para escribirle.</p>`;
+    }).join("");
+
+    const dq = String(ui.dmSearch || "").trim().toLowerCase();
+    const contacts = (profiles || [])
+      .filter((p) => {
+        const uid = p.uid || p.id || "";
+        if (!uid || (myUid && uid === myUid)) return false;
+        if (!dq) return true;
+        return [p.displayName, p.cargos, p.cup, p.city].join(" ").toLowerCase().includes(dq);
+      })
+      .sort((a, b) => String(a.displayName || "").localeCompare(String(b.displayName || ""), "es"));
+
+    const contactItems = contacts.map((p) => {
+      const uid = p.uid || p.id || "";
+      const active = activeThread && (activeThread.participants || []).includes(uid);
+      return `<button type="button" class="dm-thread${active ? " on" : ""}" data-uid="${esc(uid)}" data-name="${esc(p.displayName || "")}" data-cat="${esc(p.cat || "")}" onclick="SapevPortal.openDm(this.dataset.uid,this.dataset.name,this.dataset.cat)">
+        ${avatarHtml(p.photo, p.displayName, p.cat, CAT, 34, p.country, FLAG_IMGS)}
+        <div style="min-width:0;text-align:left;flex:1">
+          <div class="dm-thread-name">${esc(p.displayName || "Voluntario/a")}</div>
+          <div class="hint" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.cat ? `C${esc(p.cat)}` : "Voluntario/a"}${p.cup ? ` · C.U.P. ${esc(p.cup)}` : ""}</div>
+        </div>
+      </button>`;
+    }).join("") || `<p class="hint" style="padding:6px;margin:0;font-size:12px">${dq ? "Sin coincidencias." : "Aún no hay otros voluntarios sincronizados."}</p>`;
 
     const activePeer = activeThread ? peerOf(activeThread) : null;
     const msgsHtml = activeThread
@@ -1345,19 +1385,27 @@
             ${unsend}
           </div>`;
         }).join("") || `<p class="hint" style="margin:8px">Iniciá la conversación con <b>${esc(activePeer.name)}</b>.</p>`)
-      : `<div style="padding:20px;text-align:center"><p class="hint">Seleccioná una conversación de la lista o iniciá una desde el Directorio u Organigrama.</p></div>`;
+      : `<div style="padding:20px;text-align:center"><p class="hint">Elegí un voluntario de la lista de <b>Contactos</b> para iniciar un chat privado 1 a 1.</p></div>`;
 
     return `<div class="card dm-card">
       <div class="dm-wrap">
         <aside class="dm-list">
-          <div style="font-weight:700;font-size:13px;color:var(--teal);padding:4px 6px 8px">Conversaciones 1 a 1</div>
-          ${threadItems}
+          ${threadItems ? `<div style="font-weight:700;font-size:12.5px;color:var(--teal);padding:4px 6px 6px">Conversaciones recientes</div>${threadItems}<div style="border-top:1px solid var(--bd);margin:8px 0"></div>` : ""}
+          <div style="font-weight:700;font-size:12.5px;color:var(--teal);padding:2px 6px 6px">Contactos (${contacts.length})</div>
+          <input id="dm_q" type="search" name="sapev_dm_contact_lookup" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Filtrar contactos..." value="${esc(ui.dmSearch)}" oninput="SapevPortal.setDmSearch(this.value)" style="margin:0 0 6px;padding:7px 10px;min-height:34px;font-size:12.5px">
+          ${contactItems}
         </aside>
         <div class="dm-pane">
-          ${activePeer ? `<div class="dm-pane-hd">${avatarHtml(activePeer.photo, activePeer.name, activePeer.cat, CAT, 36, activePeer.country, FLAG_IMGS)}<div><b style="color:var(--teal)">${esc(activePeer.name)}</b><div class="hint" style="font-size:11.5px">${activePeer.cat ? `Categoría C${esc(activePeer.cat)}` : "Comunidad S.A.Pe.V."}</div></div></div>` : ""}
+          ${activePeer ? `<div class="dm-pane-hd" style="justify-content:space-between">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+              ${avatarHtml(activePeer.photo, activePeer.name, activePeer.cat, CAT, 36, activePeer.country, FLAG_IMGS)}
+              <div style="min-width:0"><b style="color:var(--teal)">${esc(activePeer.name)}</b><div class="hint" style="font-size:11.5px">${activePeer.cat ? `Categoría C${esc(activePeer.cat)}` : "Comunidad S.A.Pe.V."}</div></div>
+            </div>
+            ${activePeer.uid ? `<button type="button" class="org-link" data-uid="${esc(activePeer.uid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Ver perfil</button>` : ""}
+          </div>` : ""}
           <div class="vchat-scroll" id="dm_scroll" style="flex:1;min-height:240px">${msgsHtml}</div>
           ${activeThread ? `<div class="chat-composer">
-            <input id="dm_in" placeholder="Escribí un mensaje privado..." value="${esc(ui.drafts.dmText)}" oninput="SapevPortal.setDraft('dmText',this.value)" onkeydown="if(event.key==='Enter')SapevPortal.sendDm('${esc(activeThread.id)}')">
+            <input id="dm_in" autocomplete="off" placeholder="Escribí un mensaje privado..." value="${esc(ui.drafts.dmText)}" oninput="SapevPortal.setDraft('dmText',this.value)" onkeydown="if(event.key==='Enter')SapevPortal.sendDm('${esc(activeThread.id)}')">
             <button type="button" class="btn v" onclick="SapevPortal.sendDm('${esc(activeThread.id)}')">Enviar</button>
           </div>` : ""}
         </div>
@@ -1768,8 +1816,41 @@
       if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
     },
     setDirSearch(val) {
-      ui.dirSearch = val;
+      ui.dirSearch = String(val || "");
       if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    setDmSearch(val) {
+      ui.dmSearch = String(val || "");
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    async syncAllApprovedProfiles() {
+      if (!lastCtx || !lastCtx.cloud || lastCtx.scope !== "staff") return;
+      const approved = (lastCtx.staffApps || []).filter((a) => a && a.res === "ap" && a.ownerUid);
+      if (!approved.length) {
+        return setNotice("", "No hay voluntarios aprobados con cuenta vinculada para sincronizar.");
+      }
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        let synced = 0;
+        let failed = 0;
+        for (const a of approved) {
+          const ok = await lastCtx.cloud.syncVolunteerProfile(a, {}, "staff");
+          if (ok) synced++;
+          else failed++;
+        }
+        ui.notice = synced > 0
+          ? `Se sincronizaron ${synced} voluntario(s) aprobado(s) al Directorio, Contactos y Calendario.${failed > 0 ? ` (${failed} no se pudieron sincronizar.)` : ""}`
+          : "";
+        if (!synced && failed > 0) ui.error = "No se pudieron sincronizar los perfiles.";
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "Error al sincronizar perfiles.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
     },
     openProfile(uid) {
       if (!uid) return;

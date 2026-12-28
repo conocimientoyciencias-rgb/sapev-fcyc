@@ -2081,17 +2081,22 @@ export const SapevCloud = {
     const uid = scope === "staff" ? clip(appObj.ownerUid || "", 128) : user.uid;
     if (!uid) return false;
     const f = appObj.f || {};
-    const m = String(f.fn || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    const birthMonth = m ? Math.min(Math.max(Number(m[2]), 0), 12) : 0;
-    const birthDay = m ? Math.min(Math.max(Number(m[3]), 0), 31) : 0;
     const ref = doc(db, "volunteer_profiles", uid);
     let existingProfile = {};
     try {
       const snap = await getDoc(ref);
       if (snap.exists()) existingProfile = snap.data() || {};
     } catch (_e) {}
+    const fnRaw = String(f.fn || "").trim();
+    const mIso = fnRaw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const mLat = fnRaw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    const birthMonth = mIso ? Math.min(Math.max(Number(mIso[2]), 0), 12) : (mLat ? Math.min(Math.max(Number(mLat[2]), 0), 12) : (Number(existingProfile.birthMonth) || 0));
+    const birthDay = mIso ? Math.min(Math.max(Number(mIso[3]), 0), 31) : (mLat ? Math.min(Math.max(Number(mLat[1]), 0), 31) : (Number(existingProfile.birthDay) || 0));
     const displayName = clip(`${f.nom || ""} ${f.ape || ""}`.trim() || existingProfile.displayName || "Voluntario/a", 200);
-    const rawPhoto = typeof extra.photo === "string" ? extra.photo : (typeof f.foto === "string" && f.foto.startsWith("data:image/") ? f.foto : (existingProfile.photo || ""));
+    const candPhoto = typeof extra.photo === "string"
+      ? extra.photo
+      : (typeof f.foto === "string" && f.foto.startsWith("data:image/") ? f.foto : (existingProfile.photo || ""));
+    const rawPhoto = candPhoto && candPhoto.length <= 195000 ? candPhoto : (existingProfile.photo && existingProfile.photo.length <= 195000 ? existingProfile.photo : "");
     const payload = {
       uid,
       appCode: clip(appObj.code || existingProfile.appCode || "", 40),
@@ -2105,7 +2110,7 @@ export const SapevCloud = {
       bio: clip(String(extra.bio !== undefined ? extra.bio : (existingProfile.bio || "")), 1200),
       interests: clip(String(extra.interests !== undefined ? extra.interests : (existingProfile.interests || "")), 300),
       links: clip(String(extra.links !== undefined ? extra.links : (existingProfile.links || "")), 400),
-      photo: rawPhoto.slice(0, 195000),
+      photo: rawPhoto,
       birthMonth,
       birthDay,
       showBirthday: true,
@@ -2114,7 +2119,8 @@ export const SapevCloud = {
     try {
       await setDoc(ref, payload);
       return true;
-    } catch (_e) {
+    } catch (err) {
+      console.warn("syncVolunteerProfile failed:", uid, err && err.message);
       return false;
     }
   },
@@ -2440,6 +2446,11 @@ export const SapevCloud = {
     if (!user || !peer.uid || peer.uid === user.uid) return "";
     const threadId = this.directThreadId(user.uid, peer.uid);
     if ((existingThreads || []).some((t) => t.id === threadId)) return threadId;
+    const threadRef = doc(db, "direct_threads", threadId);
+    try {
+      const existingSnap = await getDoc(threadRef);
+      if (existingSnap.exists()) return threadId;
+    } catch (_e) {}
     const participants = [user.uid, peer.uid].sort();
     const names = {
       [user.uid]: clip(me.displayName || "Voluntario/a", 200),
@@ -2451,7 +2462,7 @@ export const SapevCloud = {
     };
     const path = `direct_threads/${threadId}`;
     try {
-      await setDoc(doc(db, "direct_threads", threadId), {
+      await setDoc(threadRef, {
         participants,
         names,
         cats,
