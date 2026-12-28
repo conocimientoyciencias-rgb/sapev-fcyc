@@ -254,6 +254,10 @@ function toAppPayload(appObj, ownerUid, ownerEmail, isCreate) {
     credAt: Number(appObj.credAt) || 0,
     updatedAt: serverTimestamp(),
   };
+  if (typeof appObj.joinedDate === "string") {
+    const jd = appObj.joinedDate.trim();
+    data.joinedDate = /^\d{4}-\d{2}-\d{2}$/.test(jd) ? jd : "";
+  }
   if (typeof appObj.lastMsgAt === "number" && appObj.lastMsgAt > 0) {
     data.lastMsgAt = appObj.lastMsgAt;
   }
@@ -288,6 +292,7 @@ function docToApp(snap) {
     qrImg: d.qrImg || "",
     cred: Boolean(d.cred),
     credAt: Number(d.credAt) || 0,
+    joinedDate: typeof d.joinedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.joinedDate) ? d.joinedDate : "",
     lastMsgAt: Number(d.lastMsgAt) || 0,
     lastMsgBy: d.lastMsgBy === "u" || d.lastMsgBy === "t" ? d.lastMsgBy : "",
     msgs: [],
@@ -295,6 +300,7 @@ function docToApp(snap) {
     san: [],
     cert: [],
     hh: [],
+    pts: [],
   };
 }
 
@@ -370,6 +376,10 @@ let staffDetailUnsubs = [];
 let rhUnsubs = [];
 let applicantVolChatUnsubs = [];
 let staffVolChatUnsubs = [];
+let applicantPortalUnsubs = [];
+let staffPortalUnsubs = [];
+let socialDetailUnsubs = [];
+let dmMsgUnsubs = [];
 let authCallbacks = [];
 let resolveReady;
 const readyPromise = new Promise((res) => {
@@ -1048,6 +1058,9 @@ export const SapevCloud = {
     clearList(ownListUnsubs);
     clearList(ownDetailUnsubs);
     clearList(applicantVolChatUnsubs);
+    clearList(applicantPortalUnsubs);
+    clearList(socialDetailUnsubs);
+    clearList(dmMsgUnsubs);
   },
 
   clearApplicantDetailSubscriptions() {
@@ -1058,11 +1071,24 @@ export const SapevCloud = {
     clearList(scope === "staff" ? staffVolChatUnsubs : applicantVolChatUnsubs);
   },
 
+  clearPortalSubscriptions(scope = "applicant") {
+    clearList(scope === "staff" ? staffPortalUnsubs : applicantPortalUnsubs);
+  },
+
+  clearSocialDetailSubscriptions() {
+    clearList(socialDetailUnsubs);
+  },
+
+  clearDirectMessagesSubscriptions() {
+    clearList(dmMsgUnsubs);
+  },
+
   clearStaffSubscriptions() {
     clearList(staffListUnsubs);
     clearList(staffDetailUnsubs);
     clearList(rhUnsubs);
     clearList(staffVolChatUnsubs);
+    clearList(staffPortalUnsubs);
   },
 
   clearStaffDetailSubscriptions() {
@@ -1163,7 +1189,7 @@ export const SapevCloud = {
     clearList(ownDetailUnsubs);
     if (!code || !applicantAuth.currentUser) return;
     const base = `applications/${code}`;
-    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [] };
+    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [], pts: [] };
     const push = () => onUpdate({ ...snapData });
 
     ownDetailUnsubs.push(
@@ -1194,13 +1220,20 @@ export const SapevCloud = {
         (err) => handleFirestoreError(err, OperationType.LIST, `${base}/certifications`, applicantAuth)
       )
     );
+    ownDetailUnsubs.push(
+      onSnapshot(
+        query(collection(applicantDb, `${base}/merit_points`), orderBy("at", "desc"), limit(200)),
+        (s) => { snapData.pts = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        () => {}
+      )
+    );
   },
 
   subscribeStaffAppDetails(code, includeInternalNotes, onUpdate) {
     clearList(staffDetailUnsubs);
     if (!code || !staffAuth.currentUser || !state.staffRole.isStaff) return;
     const base = `applications/${code}`;
-    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [] };
+    const snapData = { msgs: [], hist: [], san: [], cert: [], hh: [], pts: [] };
     const push = () => onUpdate({ ...snapData });
 
     staffDetailUnsubs.push(
@@ -1229,6 +1262,13 @@ export const SapevCloud = {
         query(collection(staffDb, `${base}/certifications`), orderBy("at", "asc"), limit(100)),
         (s) => { snapData.cert = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
         (err) => handleFirestoreError(err, OperationType.LIST, `${base}/certifications`, staffAuth)
+      )
+    );
+    staffDetailUnsubs.push(
+      onSnapshot(
+        query(collection(staffDb, `${base}/merit_points`), orderBy("at", "desc"), limit(200)),
+        (s) => { snapData.pts = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        () => {}
       )
     );
     if (includeInternalNotes) {
@@ -1393,7 +1433,7 @@ export const SapevCloud = {
       const ownerUid = String(appData.ownerUid || "");
       const normDoc = normalizeDocNumber(appData.f?.doc || "");
 
-      for (const sub of ["messages", "history", "sanctions", "certifications", "internal_notes"]) {
+      for (const sub of ["messages", "history", "sanctions", "certifications", "internal_notes", "merit_points"]) {
         const snap = await getDocs(query(collection(staffDb, `${path}/${sub}`), limit(200)));
         for (const d of snap.docs) {
           await deleteDoc(d.ref).catch(() => {});
@@ -1411,6 +1451,7 @@ export const SapevCloud = {
       await deleteDoc(doc(staffDb, "public_credentials", code)).catch(() => {});
       if (ownerUid) {
         await deleteDoc(doc(staffDb, "volunteer_access", ownerUid)).catch(() => {});
+        await deleteDoc(doc(staffDb, "volunteer_profiles", ownerUid)).catch(() => {});
       }
 
       const lockIds = [];
@@ -1988,6 +2029,486 @@ export const SapevCloud = {
       count++;
     }
     return count;
+  },
+
+  // ---- Puntos de mérito (Reglamento Interno Art. 14) ----
+  async addMeritPoint(code, entry = {}, uLabel = "RR. HH.") {
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) throw new Error("Solo RR. HH. puede cargar puntos de mérito.");
+    const pts = Number(entry.points);
+    if (!Number.isFinite(pts) || pts < -5000 || pts > 5000 || pts === 0) {
+      throw new Error("Ingresá una cantidad válida de puntos (entre -5000 y 5000).");
+    }
+    const reasonKey = clip(String(entry.reasonKey || "otro").trim() || "otro", 60);
+    const reason = clip(String(entry.reason || "").trim(), 200);
+    if (!reason) throw new Error("Seleccioná o escribí el motivo.");
+    const note = clip(String(entry.note || "").trim(), 500);
+    const pointId = makeId("pt");
+    const path = `applications/${code}/merit_points/${pointId}`;
+    try {
+      await setDoc(doc(staffDb, "applications", code, "merit_points", pointId), {
+        points: Math.round(pts),
+        reasonKey,
+        reason,
+        note,
+        at: Number(entry.at) || Date.now(),
+        u: clip(uLabel, 200),
+        actorUid: user.uid,
+        createdAt: serverTimestamp(),
+      });
+      return pointId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
+    }
+  },
+
+  async deleteMeritPoint(code, pointId) {
+    if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede eliminar puntos.");
+    if (!code || !pointId) return;
+    const path = `applications/${code}/merit_points/${pointId}`;
+    try {
+      await deleteDoc(doc(staffDb, "applications", code, "merit_points", pointId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
+    }
+  },
+
+  // ---- Perfiles públicos no sensibles de voluntarios (Directorio + Red Social + Cumpleaños) ----
+  async syncVolunteerProfile(appObj, extra = {}, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !appObj || appObj.res !== "ap") return false;
+    const uid = scope === "staff" ? clip(appObj.ownerUid || "", 128) : user.uid;
+    if (!uid) return false;
+    const f = appObj.f || {};
+    const m = String(f.fn || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const birthMonth = m ? Math.min(Math.max(Number(m[2]), 0), 12) : 0;
+    const birthDay = m ? Math.min(Math.max(Number(m[3]), 0), 31) : 0;
+    const ref = doc(db, "volunteer_profiles", uid);
+    let existingProfile = {};
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) existingProfile = snap.data() || {};
+    } catch (_e) {}
+    const displayName = clip(`${f.nom || ""} ${f.ape || ""}`.trim() || existingProfile.displayName || "Voluntario/a", 200);
+    const rawPhoto = typeof extra.photo === "string" ? extra.photo : (typeof f.foto === "string" && f.foto.startsWith("data:image/") ? f.foto : (existingProfile.photo || ""));
+    const payload = {
+      uid,
+      appCode: clip(appObj.code || existingProfile.appCode || "", 40),
+      displayName,
+      cat: clip(String(appObj.cat ?? existingProfile.cat ?? ""), 10),
+      cup: clip(String(appObj.cup ?? existingProfile.cup ?? ""), 60),
+      cargos: clip(String(appObj.cargos ?? existingProfile.cargos ?? ""), 500),
+      country: clip(String(f.credFlag && f.credFlag !== "NONE" ? f.credFlag : (f.rc || f.nc || existingProfile.country || "")).toUpperCase(), 10),
+      city: clip(String(f.r3 || f.r1 || existingProfile.city || ""), 120),
+      study: clip(String(f.carrera || f.titulo || f.colegio || existingProfile.study || ""), 180),
+      bio: clip(String(extra.bio !== undefined ? extra.bio : (existingProfile.bio || "")), 1200),
+      interests: clip(String(extra.interests !== undefined ? extra.interests : (existingProfile.interests || "")), 300),
+      links: clip(String(extra.links !== undefined ? extra.links : (existingProfile.links || "")), 400),
+      photo: rawPhoto.slice(0, 195000),
+      birthMonth,
+      birthDay,
+      showBirthday: true,
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(ref, payload);
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  },
+
+  subscribePortalData(handlers = {}, scope = "applicant") {
+    const listRef = scope === "staff" ? staffPortalUnsubs : applicantPortalUnsubs;
+    clearList(listRef);
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser) return;
+    if (handlers.onProfiles) {
+      listRef.push(
+        onSnapshot(
+          query(collection(db, "volunteer_profiles"), limit(300)),
+          (s) => handlers.onProfiles(s.docs.map((d) => ({ ...d.data(), id: d.id }))),
+          () => {}
+        )
+      );
+    }
+    if (handlers.onOrganigrama) {
+      listRef.push(
+        onSnapshot(
+          query(collection(db, "organigrama"), orderBy("order", "asc"), limit(300)),
+          (s) => handlers.onOrganigrama(s.docs.map((d) => ({ ...d.data(), id: d.id }))),
+          () => {}
+        )
+      );
+    }
+    if (handlers.onPosts) {
+      listRef.push(
+        onSnapshot(
+          query(collection(db, "social_posts"), orderBy("at", "desc"), limit(50)),
+          (s) => handlers.onPosts(s.docs.map((d) => ({ ...d.data(), id: d.id }))),
+          () => {}
+        )
+      );
+    }
+    if (handlers.onEvents) {
+      listRef.push(
+        onSnapshot(
+          query(collection(db, "calendar_events"), orderBy("date", "asc"), limit(300)),
+          (s) => handlers.onEvents(s.docs.map((d) => ({ ...d.data(), id: d.id }))),
+          () => {}
+        )
+      );
+    }
+    if (handlers.onThreads) {
+      const uid = auth.currentUser.uid;
+      listRef.push(
+        onSnapshot(
+          query(collection(db, "direct_threads"), where("participants", "array-contains", uid), limit(60)),
+          (s) => {
+            const list = s.docs.map((d) => ({ ...d.data(), id: d.id }));
+            list.sort((a, b) => (b.lastMsgAt || 0) - (a.lastMsgAt || 0));
+            handlers.onThreads(list);
+          },
+          () => {}
+        )
+      );
+    }
+  },
+
+  // ---- Organigrama (gestionado manualmente por RR. HH.) ----
+  async saveOrganigramaEntry(entry = {}, existingId = "") {
+    if (!state.staffRole.isStaff || !state.staffUser) throw new Error("Solo RR. HH. puede editar el organigrama.");
+    const id = existingId && /^[a-zA-Z0-9_\-]+$/.test(existingId) ? existingId : makeId("org");
+    const path = `organigrama/${id}`;
+    const payload = {
+      unit: clip(String(entry.unit || "").trim(), 80),
+      role: clip(String(entry.role || "").trim(), 120),
+      displayName: clip(String(entry.displayName || "").trim(), 200),
+      cat: clip(String(entry.cat || "").trim(), 10),
+      cup: clip(String(entry.cup || "").trim(), 60),
+      appCode: clip(String(entry.appCode || "").trim(), 40),
+      targetUid: clip(String(entry.targetUid || "").trim(), 128),
+      photo: typeof entry.photo === "string" && entry.photo.startsWith("data:image/") ? entry.photo.slice(0, 195000) : "",
+      vacant: Boolean(entry.vacant),
+      order: Math.min(Math.max(Number(entry.order) || 10, 0), 9999),
+      updatedAt: serverTimestamp(),
+    };
+    if (!payload.unit || !payload.role) throw new Error("Indicá el área y el cargo.");
+    try {
+      await setDoc(doc(staffDb, "organigrama", id), payload);
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path, staffAuth);
+    }
+  },
+
+  async deleteOrganigramaEntry(entryId) {
+    if (!state.staffRole.isStaff || !state.staffUser) throw new Error("Solo RR. HH. puede eliminar cargos del organigrama.");
+    if (!entryId) return;
+    const path = `organigrama/${entryId}`;
+    try {
+      await deleteDoc(doc(staffDb, "organigrama", entryId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, staffAuth);
+    }
+  },
+
+  // ---- Red Social de voluntarios ----
+  async createSocialPost(data = {}, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user) throw new Error("Iniciá sesión para publicar.");
+    const text = clip(String(data.text || "").trim(), 3000);
+    const rawImg = typeof data.image === "string" && data.image.startsWith("data:image/") ? data.image.slice(0, 195000) : "";
+    if (!text && !rawImg) throw new Error("Escribí un mensaje o agregá una imagen.");
+    const allowedTags = ["publicacion", "idea", "proyecto", "evento", "logro", "consulta"];
+    const tag = allowedTags.includes(data.tag) ? data.tag : "publicacion";
+    const rawLink = String(data.link || "").trim();
+    const link = /^https?:\/\//i.test(rawLink) ? clip(rawLink, 500) : "";
+    const isStaffAuthor = scope === "staff" && Boolean(state.staffRole.isStaff);
+    const postId = makeId("post");
+    const path = `social_posts/${postId}`;
+    try {
+      await setDoc(doc(db, "social_posts", postId), {
+        authorUid: user.uid,
+        authorName: clip(data.authorName || (isStaffAuthor ? (state.staffRole.staffCup || "RR. HH.") : "Voluntario/a"), 200),
+        authorCat: clip(String(data.authorCat || (isStaffAuthor ? (state.staffRole.isAdmin ? "1" : "RH") : "")), 10),
+        authorCountry: clip(String(data.authorCountry || "").toUpperCase(), 10),
+        authorPhoto: typeof data.authorPhoto === "string" && data.authorPhoto.startsWith("data:image/") ? data.authorPhoto.slice(0, 195000) : "",
+        isStaffAuthor,
+        tag,
+        text,
+        image: rawImg,
+        link,
+        likesCount: 0,
+        commentsCount: 0,
+        at: Date.now(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return postId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async deleteSocialPost(postId, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !postId) return;
+    const path = `social_posts/${postId}`;
+    try {
+      await deleteDoc(doc(db, "social_posts", postId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, auth);
+    }
+  },
+
+  subscribeSocialPostDetails(postId, onUpdate, scope = "applicant") {
+    clearList(socialDetailUnsubs);
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !postId) return;
+    const stateObj = { comments: [], reactions: [] };
+    const push = () => onUpdate({ ...stateObj });
+    socialDetailUnsubs.push(
+      onSnapshot(
+        query(collection(db, `social_posts/${postId}/comments`), orderBy("at", "asc"), limit(150)),
+        (s) => { stateObj.comments = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        () => {}
+      )
+    );
+    socialDetailUnsubs.push(
+      onSnapshot(
+        query(collection(db, `social_posts/${postId}/reactions`), limit(200)),
+        (s) => { stateObj.reactions = s.docs.map((d) => ({ ...d.data(), id: d.id })); push(); },
+        () => {}
+      )
+    );
+  },
+
+  async addSocialComment(postId, data = {}, currentCount = 0, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !postId) return;
+    const text = clip(String(data.text || "").trim(), 1000);
+    if (!text) return;
+    const isStaffAuthor = scope === "staff" && Boolean(state.staffRole.isStaff);
+    const commentId = makeId("cm");
+    const path = `social_posts/${postId}/comments/${commentId}`;
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, "social_posts", postId, "comments", commentId), {
+        authorUid: user.uid,
+        authorName: clip(data.authorName || (isStaffAuthor ? (state.staffRole.staffCup || "RR. HH.") : "Voluntario/a"), 200),
+        authorCat: clip(String(data.authorCat || ""), 10),
+        isStaffAuthor,
+        text,
+        at: Date.now(),
+        createdAt: serverTimestamp(),
+      });
+      batch.update(doc(db, "social_posts", postId), {
+        commentsCount: Math.max(0, Number(currentCount) || 0) + 1,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async deleteSocialComment(postId, commentId, currentCount = 0, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !postId || !commentId) return;
+    const path = `social_posts/${postId}/comments/${commentId}`;
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "social_posts", postId, "comments", commentId));
+      batch.update(doc(db, "social_posts", postId), {
+        commentsCount: Math.max(0, (Number(currentCount) || 0) - 1),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, auth);
+    }
+  },
+
+  async toggleSocialReaction(postId, kind, authorName, currentCount = 0, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !postId) return;
+    const safeKind = ["like", "love", "clap", "fire"].includes(kind) ? kind : "like";
+    const rRef = doc(db, "social_posts", postId, "reactions", user.uid);
+    const pRef = doc(db, "social_posts", postId);
+    try {
+      const snap = await getDoc(rRef).catch(() => null);
+      const batch = writeBatch(db);
+      if (snap && snap.exists() && snap.data()?.kind === safeKind) {
+        batch.delete(rRef);
+        batch.update(pRef, {
+          likesCount: Math.max(0, (Number(currentCount) || 0) - 1),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const wasReacted = Boolean(snap && snap.exists());
+        batch.set(rRef, {
+          uid: user.uid,
+          kind: safeKind,
+          authorName: clip(authorName || "Voluntario/a", 200),
+          createdAt: serverTimestamp(),
+        });
+        if (!wasReacted) {
+          batch.update(pRef, {
+            likesCount: Math.max(0, Number(currentCount) || 0) + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `social_posts/${postId}/reactions/${user.uid}`, auth);
+    }
+  },
+
+  // ---- Calendario compartido ----
+  async addCalendarEvent(ev = {}, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user) throw new Error("Iniciá sesión para agregar fechas.");
+    const title = clip(String(ev.title || "").trim(), 140);
+    const date = String(ev.date || "").trim();
+    if (!title) throw new Error("Ingresá un título.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Elegí una fecha válida.");
+    const allowedTypes = ["actividad", "reunion", "institucional", "importante", "otro"];
+    const type = allowedTypes.includes(ev.type) ? ev.type : "actividad";
+    const id = makeId("ev");
+    const path = `calendar_events/${id}`;
+    try {
+      const payload = {
+        title,
+        date,
+        time: clip(String(ev.time || "").trim(), 10),
+        type,
+        description: clip(String(ev.description || "").trim(), 600),
+        annual: Boolean(ev.annual),
+        creatorUid: user.uid,
+        creatorName: clip(String(ev.creatorName || "Voluntario/a"), 200),
+        createdAt: serverTimestamp(),
+      };
+      if (typeof ev.tz === "string" && ev.tz.trim()) {
+        payload.tz = clip(ev.tz.trim(), 60);
+      }
+      await setDoc(doc(db, "calendar_events", id), payload);
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async deleteCalendarEvent(eventId, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !eventId) return;
+    const path = `calendar_events/${eventId}`;
+    try {
+      await deleteDoc(doc(db, "calendar_events", eventId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path, auth);
+    }
+  },
+
+  // ---- Mensajería directa 1 a 1 ----
+  directThreadId(uidA, uidB) {
+    return [String(uidA || ""), String(uidB || "")].sort().join("__");
+  },
+
+  subscribeDirectMessages(threadId, onUpdate, onError, scope = "applicant") {
+    clearList(dmMsgUnsubs);
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !threadId) return;
+    dmMsgUnsubs.push(
+      onSnapshot(
+        query(collection(db, `direct_threads/${threadId}/messages`), orderBy("at", "asc"), limit(150)),
+        (s) => onUpdate(s.docs.map((d) => ({ ...d.data(), id: d.id }))),
+        (err) => { if (onError) onError(err); }
+      )
+    );
+  },
+
+  async ensureDirectThread(peer = {}, me = {}, existingThreads = [], scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !peer.uid || peer.uid === user.uid) return "";
+    const threadId = this.directThreadId(user.uid, peer.uid);
+    if ((existingThreads || []).some((t) => t.id === threadId)) return threadId;
+    const participants = [user.uid, peer.uid].sort();
+    const names = {
+      [user.uid]: clip(me.displayName || "Voluntario/a", 200),
+      [peer.uid]: clip(peer.displayName || "Voluntario/a", 200),
+    };
+    const cats = {
+      [user.uid]: clip(String(me.cat || ""), 10),
+      [peer.uid]: clip(String(peer.cat || ""), 10),
+    };
+    const path = `direct_threads/${threadId}`;
+    try {
+      await setDoc(doc(db, "direct_threads", threadId), {
+        participants,
+        names,
+        cats,
+        lastMsgText: "",
+        lastMsgAt: Date.now(),
+        lastMsgBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      return threadId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async sendDirectMessage(threadId, text, senderName, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user || !threadId) return;
+    const clean = clip(String(text || "").trim(), 2000);
+    if (!clean) return;
+    const msgId = makeId("dm");
+    const now = Date.now();
+    const path = `direct_threads/${threadId}/messages/${msgId}`;
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, "direct_threads", threadId, "messages", msgId), {
+        senderUid: user.uid,
+        senderName: clip(senderName || "Voluntario/a", 200),
+        t: clean,
+        retracted: false,
+        at: now,
+        createdAt: serverTimestamp(),
+      });
+      batch.update(doc(db, "direct_threads", threadId), {
+        lastMsgText: clip(clean, 200),
+        lastMsgAt: now,
+        lastMsgBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, auth);
+    }
+  },
+
+  async retractDirectMessage(threadId, msgId, scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    if (!auth.currentUser || !threadId || !msgId) return;
+    const path = `direct_threads/${threadId}/messages/${msgId}`;
+    try {
+      await updateDoc(doc(db, "direct_threads", threadId, "messages", msgId), {
+        retracted: true,
+        t: "",
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path, auth);
+    }
   },
 };
 

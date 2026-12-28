@@ -82,6 +82,7 @@
         "qrImg": { "type": "string", "maxLength": 160000 },
         "cred": { "type": "boolean" },
         "credAt": { "type": "number" },
+        "joinedDate": { "type": "string", "maxLength": 10, "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$" },
         "lastMsgAt": { "type": "number" },
         "lastMsgBy": { "type": "string", "enum": ["", "u", "t"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -157,6 +158,22 @@
       },
       "required": ["t", "at", "u", "actorUid", "createdAt"]
     },
+    "ApplicationMeritPoint": {
+      "title": "ApplicationMeritPoint",
+      "description": "Manual merit point entry recorded by HR under Reglamento Interno Art. 14 toward annual certificate eligibility (1000+ pts & 12+ months).",
+      "type": "object",
+      "properties": {
+        "points": { "type": "number" },
+        "reasonKey": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 500 },
+        "at": { "type": "number" },
+        "u": { "type": "string", "maxLength": 200 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["points", "reasonKey", "reason", "note", "at", "u", "actorUid", "createdAt"]
+    },
     "ApplicationFile": {
       "title": "ApplicationFile",
       "description": "Metadata for an uploaded file stored in chunk subcollection documents.",
@@ -227,7 +244,7 @@
     },
     "VolunteerAccess": {
       "title": "VolunteerAccess",
-      "description": "Allowlist entry granting an approved volunteer access to the volunteer group chat.",
+      "description": "Allowlist entry granting an approved volunteer access to the volunteer portal and group chat.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -238,6 +255,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "appCode", "displayName", "cat", "active", "updatedAt"]
+    },
+    "VolunteerProfile": {
+      "title": "VolunteerProfile",
+      "description": "Non-PII public profile visible strictly to approved volunteers and HR staff for the internal social network, directory, org chart links, and birthday calendar (day/month only, never DNI/email/phone/address/birth year).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appCode": { "type": "string", "maxLength": 40 },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "cat": { "type": "string", "maxLength": 10 },
+        "cup": { "type": "string", "maxLength": 60 },
+        "cargos": { "type": "string", "maxLength": 500 },
+        "country": { "type": "string", "maxLength": 10 },
+        "city": { "type": "string", "maxLength": 120 },
+        "study": { "type": "string", "maxLength": 180 },
+        "bio": { "type": "string", "maxLength": 1200 },
+        "interests": { "type": "string", "maxLength": 300 },
+        "links": { "type": "string", "maxLength": 400 },
+        "photo": { "type": "string", "maxLength": 195000 },
+        "birthMonth": { "type": "number" },
+        "birthDay": { "type": "number" },
+        "showBirthday": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "appCode", "displayName", "cat", "cup", "cargos", "country", "city", "study", "bio", "interests", "links", "photo", "birthMonth", "birthDay", "showBirthday", "updatedAt"]
     },
     "VolunteerChatMessage": {
       "title": "VolunteerChatMessage",
@@ -255,6 +297,122 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["u", "cat", "isStaffSender", "t", "senderUid", "appCode", "retracted", "at", "createdAt"]
+    },
+    "OrganigramaEntry": {
+      "title": "OrganigramaEntry",
+      "description": "HR-managed institutional hierarchy slot following Reglamento Interno Art. 11 and Modelo de Organigrama.",
+      "type": "object",
+      "properties": {
+        "unit": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "maxLength": 120 },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "cat": { "type": "string", "maxLength": 10 },
+        "cup": { "type": "string", "maxLength": 60 },
+        "appCode": { "type": "string", "maxLength": 40 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "photo": { "type": "string", "maxLength": 195000 },
+        "vacant": { "type": "boolean" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["unit", "role", "displayName", "cat", "cup", "appCode", "targetUid", "photo", "vacant", "order", "updatedAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Internal volunteer social network post (Red Social S.A.Pe.V.).",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 200 },
+        "authorCat": { "type": "string", "maxLength": 10 },
+        "authorCountry": { "type": "string", "maxLength": 10 },
+        "authorPhoto": { "type": "string", "maxLength": 195000 },
+        "isStaffAuthor": { "type": "boolean" },
+        "tag": { "type": "string", "enum": ["publicacion", "idea", "proyecto", "evento", "logro", "consulta"] },
+        "text": { "type": "string", "maxLength": 3000 },
+        "image": { "type": "string", "maxLength": 195000 },
+        "link": { "type": "string", "maxLength": 500 },
+        "likesCount": { "type": "number" },
+        "commentsCount": { "type": "number" },
+        "at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorCat", "authorCountry", "authorPhoto", "isStaffAuthor", "tag", "text", "image", "link", "likesCount", "commentsCount", "at", "createdAt", "updatedAt"]
+    },
+    "SocialComment": {
+      "title": "SocialComment",
+      "description": "Comment on an internal volunteer social network post.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 200 },
+        "authorCat": { "type": "string", "maxLength": 10 },
+        "isStaffAuthor": { "type": "boolean" },
+        "text": { "type": "string", "maxLength": 1000 },
+        "at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorCat", "isStaffAuthor", "text", "at", "createdAt"]
+    },
+    "SocialReaction": {
+      "title": "SocialReaction",
+      "description": "Single user reaction to a social post keyed by reactor UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["like", "love", "clap", "fire"] },
+        "authorName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "kind", "authorName", "createdAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Shared volunteer calendar event visible to approved volunteers and HR staff.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 140 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "maxLength": 10 },
+        "tz": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "enum": ["actividad", "reunion", "institucional", "importante", "otro"] },
+        "description": { "type": "string", "maxLength": 600 },
+        "annual": { "type": "boolean" },
+        "creatorUid": { "type": "string", "maxLength": 128 },
+        "creatorName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "date", "time", "type", "description", "annual", "creatorUid", "creatorName", "createdAt"]
+    },
+    "DirectThread": {
+      "title": "DirectThread",
+      "description": "Private 1-to-1 messaging thread between two approved volunteers and/or HR staff.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "names": { "type": "object" },
+        "cats": { "type": "object" },
+        "lastMsgText": { "type": "string", "maxLength": 200 },
+        "lastMsgAt": { "type": "number" },
+        "lastMsgBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participants", "names", "cats", "lastMsgText", "lastMsgAt", "lastMsgBy", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Individual private message inside a 1-to-1 DirectThread.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 200 },
+        "t": { "type": "string", "maxLength": 2000 },
+        "retracted": { "type": "boolean" },
+        "at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "t", "retracted", "at", "createdAt"]
     }
   },
   "firestore": {
@@ -302,6 +460,10 @@
       "schema": { "$ref": "#/entities/ApplicationInternalNote" },
       "description": "Private HR internal notes strictly hidden from applicants."
     },
+    "/applications/{appId}/merit_points/{pointId}": {
+      "schema": { "$ref": "#/entities/ApplicationMeritPoint" },
+      "description": "Manual merit point records issued by HR under Reglamento Art. 14."
+    },
     "/applications/{appId}/files/{fileId}": {
       "schema": { "$ref": "#/entities/ApplicationFile" },
       "description": "Uploaded file metadata."
@@ -324,11 +486,43 @@
     },
     "/volunteer_access/{uid}": {
       "schema": { "$ref": "#/entities/VolunteerAccess" },
-      "description": "Allowlist for approved volunteers allowed in the volunteer group chat."
+      "description": "Allowlist for approved volunteers allowed in the volunteer portal and group chat."
+    },
+    "/volunteer_profiles/{uid}": {
+      "schema": { "$ref": "#/entities/VolunteerProfile" },
+      "description": "Non-PII volunteer directory/social/birthday profiles accessible only to approved volunteers and HR."
     },
     "/volunteer_chat/{msgId}": {
       "schema": { "$ref": "#/entities/VolunteerChatMessage" },
       "description": "Group chat for all approved volunteers and HR team."
+    },
+    "/organigrama/{entryId}": {
+      "schema": { "$ref": "#/entities/OrganigramaEntry" },
+      "description": "HR-managed institutional hierarchy entries."
+    },
+    "/social_posts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Internal volunteer social network posts."
+    },
+    "/social_posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/SocialComment" },
+      "description": "Comments on social posts."
+    },
+    "/social_posts/{postId}/reactions/{uid}": {
+      "schema": { "$ref": "#/entities/SocialReaction" },
+      "description": "Per-user reactions on social posts."
+    },
+    "/calendar_events/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Shared calendar events created by volunteers and HR."
+    },
+    "/direct_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/DirectThread" },
+      "description": "Private 1-to-1 chat threads between two participants."
+    },
+    "/direct_threads/{threadId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private 1-to-1 chat messages."
     }
   }
 }

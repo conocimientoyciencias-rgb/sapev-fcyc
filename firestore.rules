@@ -151,7 +151,7 @@ service cloud.firestore {
 
     function isValidApplication(data) {
       return data.keys().hasAll(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'lastMsgAt', 'lastMsgBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'joinedDate', 'lastMsgAt', 'lastMsgBy', 'createdAt', 'updatedAt']) &&
         isStrLen(data.code, 40) && data.code.matches('^SAPEV-[0-9]{4,10}$') &&
         isStrLen(data.ownerUid, 128) &&
         isStrLen(data.ownerEmail, 160) &&
@@ -167,6 +167,7 @@ service cloud.firestore {
         isStrLen(data.qrImg, 160000) &&
         data.cred is bool &&
         data.credAt is number &&
+        (!('joinedDate' in data) || (data.joinedDate is string && data.joinedDate.size() <= 10 && data.joinedDate.matches('^$|^\\d{4}-\\d{2}-\\d{2}$'))) &&
         (!('lastMsgAt' in data) || data.lastMsgAt is number) &&
         (!('lastMsgBy' in data) || data.lastMsgBy in ['', 'u', 't']) &&
         data.createdAt is timestamp &&
@@ -193,6 +194,28 @@ service cloud.firestore {
         isStrLen(data.displayName, 200) &&
         isStrLen(data.cat, 10) &&
         data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVolunteerProfile(data) {
+      return data.keys().hasAll(['uid', 'appCode', 'displayName', 'cat', 'cup', 'cargos', 'country', 'city', 'study', 'bio', 'interests', 'links', 'photo', 'birthMonth', 'birthDay', 'showBirthday', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'appCode', 'displayName', 'cat', 'cup', 'cargos', 'country', 'city', 'study', 'bio', 'interests', 'links', 'photo', 'birthMonth', 'birthDay', 'showBirthday', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStrLen(data.appCode, 40) &&
+        isStrLen(data.displayName, 200) &&
+        isStrLen(data.cat, 10) &&
+        isStrLen(data.cup, 60) &&
+        isStrLen(data.cargos, 500) &&
+        isStrLen(data.country, 10) &&
+        isStrLen(data.city, 120) &&
+        isStrLen(data.study, 180) &&
+        isStrLen(data.bio, 1200) &&
+        isStrLen(data.interests, 300) &&
+        isStrLen(data.links, 400) &&
+        isStrLen(data.photo, 195000) &&
+        data.birthMonth is number && data.birthMonth >= 0 && data.birthMonth <= 12 &&
+        data.birthDay is number && data.birthDay >= 0 && data.birthDay <= 31 &&
+        data.showBirthday == true &&
         data.updatedAt is timestamp;
     }
 
@@ -263,6 +286,19 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidMeritPoint(data) {
+      return data.keys().hasAll(['points', 'reasonKey', 'reason', 'note', 'at', 'u', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['points', 'reasonKey', 'reason', 'note', 'at', 'u', 'actorUid', 'createdAt']) &&
+        data.points is number && data.points >= -5000 && data.points <= 5000 &&
+        isStrLen(data.reasonKey, 60) && data.reasonKey.size() >= 1 &&
+        isStrLen(data.reason, 200) && data.reason.size() >= 1 &&
+        isStrLen(data.note, 500) &&
+        data.at is number &&
+        isStrLen(data.u, 200) &&
+        isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidFileMeta(data) {
       return data.keys().hasAll(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
         data.keys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
@@ -301,6 +337,102 @@ service cloud.firestore {
         isStrLen(data.code, 40) &&
         isStrLen(data.t, 1000) &&
         isStrLen(data.actorUid, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrganigramaEntry(data) {
+      return data.keys().hasAll(['unit', 'role', 'displayName', 'cat', 'cup', 'appCode', 'targetUid', 'photo', 'vacant', 'order', 'updatedAt']) &&
+        data.keys().hasOnly(['unit', 'role', 'displayName', 'cat', 'cup', 'appCode', 'targetUid', 'photo', 'vacant', 'order', 'updatedAt']) &&
+        isStrLen(data.unit, 80) && data.unit.size() >= 1 &&
+        isStrLen(data.role, 120) && data.role.size() >= 1 &&
+        isStrLen(data.displayName, 200) &&
+        isStrLen(data.cat, 10) &&
+        isStrLen(data.cup, 60) &&
+        isStrLen(data.appCode, 40) &&
+        isStrLen(data.targetUid, 128) &&
+        isStrLen(data.photo, 195000) &&
+        data.vacant is bool &&
+        data.order is number && data.order >= 0 && data.order <= 9999 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocialPost(data) {
+      return data.keys().hasAll(['authorUid', 'authorName', 'authorCat', 'authorCountry', 'authorPhoto', 'isStaffAuthor', 'tag', 'text', 'image', 'link', 'likesCount', 'commentsCount', 'at', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['authorUid', 'authorName', 'authorCat', 'authorCountry', 'authorPhoto', 'isStaffAuthor', 'tag', 'text', 'image', 'link', 'likesCount', 'commentsCount', 'at', 'createdAt', 'updatedAt']) &&
+        isStrLen(data.authorUid, 128) &&
+        isStrLen(data.authorName, 200) &&
+        isStrLen(data.authorCat, 10) &&
+        isStrLen(data.authorCountry, 10) &&
+        isStrLen(data.authorPhoto, 195000) &&
+        data.isStaffAuthor is bool &&
+        data.tag in ['publicacion', 'idea', 'proyecto', 'evento', 'logro', 'consulta'] &&
+        isStrLen(data.text, 3000) &&
+        isStrLen(data.image, 195000) &&
+        isStrLen(data.link, 500) &&
+        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 100000 &&
+        data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000 &&
+        data.at is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocialComment(data) {
+      return data.keys().hasAll(['authorUid', 'authorName', 'authorCat', 'isStaffAuthor', 'text', 'at', 'createdAt']) &&
+        data.keys().hasOnly(['authorUid', 'authorName', 'authorCat', 'isStaffAuthor', 'text', 'at', 'createdAt']) &&
+        isStrLen(data.authorUid, 128) &&
+        isStrLen(data.authorName, 200) &&
+        isStrLen(data.authorCat, 10) &&
+        data.isStaffAuthor is bool &&
+        isStrLen(data.text, 1000) && data.text.size() >= 1 &&
+        data.at is number &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSocialReaction(data) {
+      return data.keys().hasAll(['uid', 'kind', 'authorName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'kind', 'authorName', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.kind in ['like', 'love', 'clap', 'fire'] &&
+        isStrLen(data.authorName, 200) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll(['title', 'date', 'time', 'type', 'description', 'annual', 'creatorUid', 'creatorName', 'createdAt']) &&
+        data.keys().hasOnly(['title', 'date', 'time', 'type', 'description', 'annual', 'tz', 'creatorUid', 'creatorName', 'createdAt']) &&
+        isStrLen(data.title, 140) && data.title.size() >= 1 &&
+        isStrLen(data.date, 10) && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isStrLen(data.time, 10) &&
+        data.type in ['actividad', 'reunion', 'institucional', 'importante', 'otro'] &&
+        isStrLen(data.description, 600) &&
+        data.annual is bool &&
+        (!('tz' in data) || (data.tz is string && data.tz.size() <= 60)) &&
+        isStrLen(data.creatorUid, 128) &&
+        isStrLen(data.creatorName, 200) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDirectThread(data) {
+      return data.keys().hasAll(['participants', 'names', 'cats', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'updatedAt']) &&
+        data.keys().hasOnly(['participants', 'names', 'cats', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'updatedAt']) &&
+        data.participants is list && data.participants.size() == 2 &&
+        data.participants[0] is string && data.participants[1] is string &&
+        data.names is map && data.names.keys().size() <= 4 &&
+        data.cats is map && data.cats.keys().size() <= 4 &&
+        isStrLen(data.lastMsgText, 200) &&
+        data.lastMsgAt is number &&
+        isStrLen(data.lastMsgBy, 128) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 't', 'retracted', 'at', 'createdAt']) &&
+        data.keys().hasOnly(['senderUid', 'senderName', 't', 'retracted', 'at', 'createdAt']) &&
+        isStrLen(data.senderUid, 128) &&
+        isStrLen(data.senderName, 200) &&
+        isStrLen(data.t, 2000) &&
+        data.retracted is bool &&
+        data.at is number &&
         data.createdAt is timestamp;
     }
 
@@ -356,6 +488,39 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(uid);
     }
 
+    match /volunteer_profiles/{uid} {
+      allow get: if isValidId(uid) && canUseVolunteerChat();
+      allow list: if canUseVolunteerChat();
+      allow create: if isValidId(uid) &&
+        isValidVolunteerProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedAt == request.time && (
+          isStaff() || (
+            isApprovedVolunteer() &&
+            request.auth.uid == uid &&
+            exists(/databases/$(database)/documents/applications/$(incoming().appCode)) &&
+            get(/databases/$(database)/documents/applications/$(incoming().appCode)).data.ownerUid == request.auth.uid &&
+            get(/databases/$(database)/documents/applications/$(incoming().appCode)).data.res == 'ap' &&
+            incoming().cat == get(/databases/$(database)/documents/applications/$(incoming().appCode)).data.cat &&
+            incoming().cup == get(/databases/$(database)/documents/applications/$(incoming().appCode)).data.cup
+          )
+        );
+      allow update: if isValidId(uid) &&
+        isValidVolunteerProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time && (
+          isStaff() || (
+            isApprovedVolunteer() &&
+            request.auth.uid == uid &&
+            incoming().appCode == existing().appCode &&
+            incoming().cat == existing().cat &&
+            incoming().cup == existing().cup &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'cargos', 'country', 'city', 'study', 'bio', 'interests', 'links', 'photo', 'birthMonth', 'birthDay', 'showBirthday', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
     match /volunteer_chat/{msgId} {
       allow get: if isValidId(msgId) && canUseVolunteerChat();
       allow list: if canUseVolunteerChat();
@@ -382,6 +547,147 @@ service cloud.firestore {
         incoming().t == '' &&
         incoming().diff(existing()).affectedKeys().hasOnly(['retracted', 't']);
       allow delete: if isAdmin() && isValidId(msgId);
+    }
+
+    match /organigrama/{entryId} {
+      allow get: if isValidId(entryId) && canUseVolunteerChat();
+      allow list: if canUseVolunteerChat();
+      allow create, update: if isStaff() &&
+        isValidId(entryId) &&
+        isValidOrganigramaEntry(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isStaff() && isValidId(entryId);
+    }
+
+    match /social_posts/{postId} {
+      allow get: if isValidId(postId) && canUseVolunteerChat();
+      allow list: if canUseVolunteerChat();
+      allow create: if canUseVolunteerChat() &&
+        isValidId(postId) &&
+        isValidSocialPost(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().isStaffAuthor == isStaff() &&
+        incoming().likesCount == 0 &&
+        incoming().commentsCount == 0 &&
+        (incoming().text.size() >= 1 || incoming().image.size() >= 1) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(postId) &&
+        canUseVolunteerChat() &&
+        isValidSocialPost(incoming()) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().isStaffAuthor == existing().isStaffAuthor &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          ((existing().authorUid == request.auth.uid || isAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'tag', 'link', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+            incoming().likesCount >= 0 &&
+            incoming().likesCount <= existing().likesCount + 1 &&
+            incoming().likesCount + 1 >= existing().likesCount) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+            incoming().commentsCount >= 0 &&
+            incoming().commentsCount <= existing().commentsCount + 1 &&
+            incoming().commentsCount + 1 >= existing().commentsCount)
+        );
+      allow delete: if isValidId(postId) && canUseVolunteerChat() && (existing().authorUid == request.auth.uid || isAdmin());
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId) && canUseVolunteerChat();
+        allow list: if canUseVolunteerChat();
+        allow create: if canUseVolunteerChat() &&
+          isValidId(postId) &&
+          isValidId(commentId) &&
+          isValidSocialComment(incoming()) &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().isStaffAuthor == isStaff() &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/social_posts/$(postId));
+        allow update: if false;
+        allow delete: if isValidId(postId) && isValidId(commentId) && canUseVolunteerChat() && (existing().authorUid == request.auth.uid || isAdmin());
+      }
+
+      match /reactions/{uid} {
+        allow get: if isValidId(postId) && isValidId(uid) && canUseVolunteerChat();
+        allow list: if canUseVolunteerChat();
+        allow create, update: if isValidId(postId) &&
+          isValidId(uid) &&
+          canUseVolunteerChat() &&
+          request.auth.uid == uid &&
+          isValidSocialReaction(incoming()) &&
+          incoming().uid == uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/social_posts/$(postId));
+        allow delete: if isValidId(postId) && isValidId(uid) && canUseVolunteerChat() && (request.auth.uid == uid || isAdmin());
+      }
+    }
+
+    match /calendar_events/{eventId} {
+      allow get: if isValidId(eventId) && canUseVolunteerChat();
+      allow list: if canUseVolunteerChat();
+      allow create: if canUseVolunteerChat() &&
+        isValidId(eventId) &&
+        isValidCalendarEvent(incoming()) &&
+        incoming().creatorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(eventId) &&
+        canUseVolunteerChat() &&
+        isValidCalendarEvent(incoming()) &&
+        (existing().creatorUid == request.auth.uid || isAdmin()) &&
+        incoming().creatorUid == existing().creatorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'type', 'description', 'annual', 'tz']);
+      allow delete: if isValidId(eventId) && canUseVolunteerChat() && (existing().creatorUid == request.auth.uid || isAdmin());
+    }
+
+    match /direct_threads/{threadId} {
+      allow get: if isValidId(threadId) && canUseVolunteerChat() && (request.auth.uid in existing().participants);
+      allow list: if canUseVolunteerChat() && (request.auth.uid in existing().participants);
+      allow create: if isValidId(threadId) &&
+        canUseVolunteerChat() &&
+        isValidDirectThread(incoming()) &&
+        (request.auth.uid in incoming().participants) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(threadId) &&
+        canUseVolunteerChat() &&
+        isValidDirectThread(incoming()) &&
+        (request.auth.uid in existing().participants) &&
+        incoming().participants == existing().participants &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['names', 'cats', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(threadId);
+
+      match /messages/{msgId} {
+        allow get: if isValidId(threadId) && isValidId(msgId) && canUseVolunteerChat() &&
+          exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+          (request.auth.uid in get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participants);
+        allow list: if canUseVolunteerChat() &&
+          exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+          (request.auth.uid in get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participants);
+        allow create: if isValidId(threadId) &&
+          isValidId(msgId) &&
+          canUseVolunteerChat() &&
+          isValidDirectMessage(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().retracted == false &&
+          incoming().t.size() >= 1 &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+          (request.auth.uid in get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participants);
+        allow update: if isValidId(threadId) &&
+          isValidId(msgId) &&
+          canUseVolunteerChat() &&
+          isValidDirectMessage(incoming()) &&
+          existing().senderUid == request.auth.uid &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().senderName == existing().senderName &&
+          incoming().at == existing().at &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().retracted == true &&
+          incoming().t == '' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['retracted', 't']);
+        allow delete: if isAdmin() && isValidId(threadId) && isValidId(msgId);
+      }
     }
 
     match /application_locks/{lockId} {
@@ -456,7 +762,6 @@ service cloud.firestore {
         incoming().code == appId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          // Standard applicant creation (cannot self-approve, assign credential, submit while closed, or duplicate)
           (
             isConvocatoriaOpen() &&
             !exists(/databases/$(database)/documents/applications/$(appId)) &&
@@ -472,7 +777,6 @@ service cloud.firestore {
             incoming().cup == '' &&
             incoming().et == ['P', 'P', 'P']
           ) ||
-          // Admin legacy migration import
           isAdmin()
         );
       allow update: if isSignedIn() &&
@@ -481,21 +785,18 @@ service cloud.firestore {
         incoming().code == existing().code &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Tier 1: C1 Admin can update operational fields (including res, cred, et, f, ownerUid linking, unread marker)
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'ownerUid', 'ownerEmail', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'joinedDate', 'ownerUid', 'ownerEmail', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
           ) ||
-          // Tier 2: HR Staff can update stages, credential fields, form corrections, unread marker, but NOT res
           (
             isStaff() &&
             incoming().ownerUid == existing().ownerUid &&
             incoming().ownerEmail == existing().ownerEmail &&
             incoming().res == existing().res &&
             (existing().res == '' || incoming().et == existing().et) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'joinedDate', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
           ) ||
-          // Tier 3: Approved volunteer can edit non-identity form fields; owner can mark own message timestamp or link empty ownerUid
           (
             isAppOwnerData(existing()) &&
             incoming().ownerEmail == existing().ownerEmail &&
@@ -598,6 +899,20 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/applications/$(appId));
         allow update, delete: if isAdmin() && isValidId(appId) && isValidId(noteId);
+      }
+
+      match /merit_points/{pointId} {
+        allow get: if isValidId(appId) && isValidId(pointId) && canAccessApp(appId);
+        allow list: if canAccessApp(appId);
+        allow create: if isStaff() &&
+          isValidId(appId) &&
+          isValidId(pointId) &&
+          isValidMeritPoint(incoming()) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/applications/$(appId));
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(appId) && isValidId(pointId);
       }
 
       match /files/{fileId} {

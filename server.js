@@ -27,6 +27,11 @@ app.get("/sapev-firebase.js", (_req, res) => {
   res.type("application/javascript").sendFile(path.join(__dirname, "sapev-firebase.js"));
 });
 
+app.get("/sapev-portal.js", (_req, res) => {
+  res.type("application/javascript").setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.join(__dirname, "sapev-portal.js"));
+});
+
 app.get("/sapev-geo.js", (_req, res) => {
   res.type("application/javascript").setHeader("Cache-Control", "public, max-age=604800");
   res.sendFile(path.join(__dirname, "sapev-geo.js"));
