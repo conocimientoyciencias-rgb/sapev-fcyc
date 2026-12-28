@@ -8,6 +8,7 @@ import {
   signOut as fbSignOut,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js";
 import {
+  initializeFirestore,
   getFirestore,
   collection,
   doc,
@@ -61,17 +62,24 @@ try {
 window.__sapevStage = "init-firebase";
 let applicantApp, applicantDb, applicantAuth;
 let staffApp, staffDb, staffAuth;
+function initDb(appInst, databaseId) {
+  try {
+    return initializeFirestore(appInst, { experimentalForceLongPolling: true }, databaseId);
+  } catch (_e) {
+    return getFirestore(appInst, databaseId);
+  }
+}
 try {
   // Sesion 1 (default): exclusivamente para Postularme y Seguir mi postulacion / Mi perfil
   applicantApp = getApps().some((a) => a.name === "[DEFAULT]") ? getApp() : initializeApp(cfg);
-  applicantDb = getFirestore(applicantApp, cfg.firestoreDatabaseId);
+  applicantDb = initDb(applicantApp, cfg.firestoreDatabaseId);
   applicantAuth = getAuth(applicantApp);
 
   // Sesion 2 (aislada): exclusivamente para Direccion de RR. HH. / C1-ADMIN (ingreso solo por Clave)
   staffApp = getApps().some((a) => a.name === STAFF_APP_NAME)
     ? getApp(STAFF_APP_NAME)
     : initializeApp(cfg, STAFF_APP_NAME);
-  staffDb = getFirestore(staffApp, cfg.firestoreDatabaseId);
+  staffDb = initDb(staffApp, cfg.firestoreDatabaseId);
   staffAuth = getAuth(staffApp);
 } catch (err) {
   const msg = "Error al inicializar Firebase: " + (err instanceof Error ? err.message : String(err));
@@ -2092,7 +2100,8 @@ export const SapevCloud = {
   },
 
   async deleteMeritPoint(code, pointId) {
-    if (!state.staffRole.isAdmin || !state.staffUser) throw new Error("Solo el Administrador C1 puede eliminar puntos.");
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) throw new Error("Solo RR. HH. puede eliminar puntos de mérito.");
     if (!code || !pointId) return;
     const path = `applications/${code}/merit_points/${pointId}`;
     try {

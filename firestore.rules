@@ -928,7 +928,7 @@ service cloud.firestore {
           isValidMeritPointUpdate(incoming()) &&
           (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
           (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid);
-        allow delete: if isAdmin() && isValidId(appId) && isValidId(pointId);
+        allow delete: if isStaff() && isValidId(appId) && isValidId(pointId);
       }
 
       match /files/{fileId} {

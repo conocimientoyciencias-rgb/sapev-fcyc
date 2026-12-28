@@ -1087,16 +1087,19 @@
           <div class="row" style="justify-content:flex-start;margin-top:10px">
             <button type="button" class="btn v" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.saveEditPoint(this.dataset.code,this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Guardar cambios"}</button>
             <button type="button" class="btn l" onclick="SapevPortal.cancelEditPoint()" ${ui.busy ? "disabled" : ""}>Cancelar</button>
+            ${ui.delPointConfirm === p.id
+              ? `<button type="button" class="btn r" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.confirmDelPoint(this.dataset.code,this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>Sí, eliminar</button><button type="button" class="btn l" onclick="SapevPortal.cancelDelPoint()">No</button>`
+              : `<button type="button" class="btn r" data-id="${esc(p.id)}" onclick="SapevPortal.askDelPoint(this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>Eliminar</button>`}
           </div>
         </div>`;
       }
       const editBtn = p.id
         ? ` <button type="button" class="org-link" style="font-size:11.5px;margin-left:6px" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.startEditPoint(this.dataset.code,this.dataset.id)">Editar</button>`
         : "";
-      const delBtn = isAdmin && p.id
+      const delBtn = p.id
         ? (ui.delPointConfirm === p.id
-          ? ` <button type="button" class="btn r" style="padding:2px 8px;min-height:26px;font-size:11.5px" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.confirmDelPoint(this.dataset.code,this.dataset.id)">Eliminar</button> <button type="button" class="btn l" style="padding:2px 8px;min-height:26px;font-size:11.5px" onclick="SapevPortal.cancelDelPoint()">No</button>`
-          : ` <button type="button" class="doc-rm" data-id="${esc(p.id)}" onclick="SapevPortal.askDelPoint(this.dataset.id)">Quitar</button>`)
+          ? ` <button type="button" class="btn r" style="padding:2px 8px;min-height:26px;font-size:11.5px" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.confirmDelPoint(this.dataset.code,this.dataset.id)">Sí, eliminar</button> <button type="button" class="btn l" style="padding:2px 8px;min-height:26px;font-size:11.5px" onclick="SapevPortal.cancelDelPoint()">No</button>`
+          : ` <button type="button" class="doc-rm" style="margin-left:6px" data-id="${esc(p.id)}" onclick="SapevPortal.askDelPoint(this.dataset.id)">Eliminar</button>`)
         : "";
       const val = Number(p.points) || 0;
       const editedTag = p.updatedBy || p.updatedAt ? ` · editado${p.updatedBy ? ` (${esc(p.updatedBy)})` : ""}` : "";
@@ -1126,7 +1129,7 @@
         ${renderProgressRing(totalPts, CERT_MIN_POINTS, "Puntos acumulados", ptsSub, totalPts >= CERT_MIN_POINTS ? "var(--vd)" : "var(--az)", "mín. ")}
         ${renderProgressRing(tenure, CERT_MIN_MONTHS, "Antigüedad", tenureSub, tenure >= CERT_MIN_MONTHS ? "var(--vd)" : "#0e7490")}
       </div>
-      <div class="hint" style="margin-top:6px">1000 ptos. es el mínimo para el Certificado; el puntaje puede superar los 1000 sin tope. Podés editar el tema, puntos u observación de cada ítem cargado.</div>
+      <div class="hint" style="margin-top:6px">1000 ptos. es el mínimo para el Certificado; el puntaje puede superar los 1000 sin tope. Podés editar o eliminar cada ítem cargado.</div>
       ${ui.notice ? `<div class="ok-b">${esc(ui.notice)}</div>` : ""}
       ${ui.error ? `<div class="err">${esc(ui.error)}</div>` : ""}
       <div class="pt-form">
@@ -2415,12 +2418,32 @@
     cancelDelPoint() { ui.delPointConfirm = ""; if (lastCtx && lastCtx.onRender) lastCtx.onRender(true); },
     async confirmDelPoint(code, id) {
       if (!lastCtx || !lastCtx.cloud) return;
+      const list = lastMeritByCode[code] || [];
+      const item = list.find((p) => p && p.id === id) || null;
+      const uLabel = (lastCtx.staffRole && lastCtx.staffRole.staffCup) || "RR. HH.";
       ui.delPointConfirm = "";
+      if (ui.editPointCode === code && ui.editPointId === id) {
+        ui.editPointCode = "";
+        ui.editPointId = "";
+      }
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
       try {
         await lastCtx.cloud.deleteMeritPoint(code, id);
-        setNotice("Registro de puntos eliminado.", "");
+        if (item) {
+          const val = Number(item.points) || 0;
+          const desc = `${val > 0 ? "+" : ""}${val} ptos. (${item.reason || "sin motivo"})`;
+          await lastCtx.cloud.addHistory(code, `Puntaje eliminado: ${desc}`, "staff").catch(() => {});
+          await lastCtx.cloud.addAuditLog(uLabel, code, `Eliminó ítem de puntaje — ${desc}`).catch(() => {});
+        }
+        ui.notice = "Ítem de puntaje eliminado.";
       } catch (e) {
-        setNotice("", e instanceof Error ? e.message : "No se pudo eliminar.");
+        ui.error = e instanceof Error ? e.message : "No se pudo eliminar el ítem de puntaje.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
       }
     },
 
