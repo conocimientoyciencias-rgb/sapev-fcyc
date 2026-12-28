@@ -2036,8 +2036,8 @@ export const SapevCloud = {
     const user = staffAuth.currentUser;
     if (!user || !state.staffRole.isStaff) throw new Error("Solo RR. HH. puede cargar puntos de mérito.");
     const pts = Number(entry.points);
-    if (!Number.isFinite(pts) || pts < -5000 || pts > 5000 || pts === 0) {
-      throw new Error("Ingresá una cantidad válida de puntos (entre -5000 y 5000).");
+    if (!Number.isFinite(pts) || pts < -100000 || pts > 100000 || pts === 0) {
+      throw new Error("Ingresá una cantidad válida de puntos (distinta de 0).");
     }
     const reasonKey = clip(String(entry.reasonKey || "otro").trim() || "otro", 60);
     const reason = clip(String(entry.reason || "").trim(), 200);
@@ -2059,6 +2059,35 @@ export const SapevCloud = {
       return pointId;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
+    }
+  },
+
+  async updateMeritPoint(code, pointId, entry = {}, uLabel = "RR. HH.") {
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isStaff) throw new Error("Solo RR. HH. puede editar puntos de mérito.");
+    if (!code || !pointId) throw new Error("No se encontró el registro de puntos a editar.");
+    const pts = Number(entry.points);
+    if (!Number.isFinite(pts) || pts < -100000 || pts > 100000 || pts === 0) {
+      throw new Error("Ingresá una cantidad válida de puntos (distinta de 0).");
+    }
+    const reasonKey = clip(String(entry.reasonKey || "otro").trim() || "otro", 60);
+    const reason = clip(String(entry.reason || "").trim(), 200);
+    if (!reason) throw new Error("El tema o motivo no puede quedar vacío.");
+    const note = clip(String(entry.note || "").trim(), 500);
+    const path = `applications/${code}/merit_points/${pointId}`;
+    try {
+      await updateDoc(doc(staffDb, "applications", code, "merit_points", pointId), {
+        points: Math.round(pts),
+        reasonKey,
+        reason,
+        note,
+        updatedAt: serverTimestamp(),
+        updatedBy: clip(uLabel, 200),
+        updatedByUid: user.uid,
+      });
+      return pointId;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path, staffAuth);
     }
   },
 

@@ -3,7 +3,6 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#067750">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="S.A.Pe.V.">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -571,7 +570,7 @@ function saveEd(){const a=A();log(a,"Datos actualizados por el voluntario");V.ed
 function summary(f){const arr=v=>Array.isArray(v)?v:(typeof v=="string"&&v.trim()?v.split(/,(?![^()]*\))/).map(s=>s.trim()).filter(Boolean):[]),L=(k,v)=>`<div><label>${k}</label>${esc(v)}</div>`,pl=(p)=>[gv(f,p+"3"),gv(f,p+"2"),gv(f,p+"1"),G[f[p+"c"]]?G[f[p+"c"]].n:f[p+"c"]].filter(Boolean).join(", ");
 return L("Nombre",f.nom+" "+f.ape)+L("Pronombre",f.pron)+L("Nacimiento",fmt(f.fn)+" · "+age(f.fn)+" años")+L("Lugar de nacimiento",pl("n"))+L(dniLbl(),f.doc)+L("Residencia",pl("r"))+L("Domicilio",f.dom)+L("Salud (informativo, no excluyente)",f.salud||"—")+L("Correo",f.mail)+L("WhatsApp",f.wa)+L("Estudios / título",f.carrera||f.titulo||f.colegio)+L("Institución",f.inst)+L("Preferencias",arr(f.prefs).join(", "))+L("Redes",[f.ig,f.fb,f.li,f.ot].filter(Boolean).join(" · "))+L("Horas semanales",f.hs)+L("Motivación",f.why)+L("Objetivo",f.obj)+L("Aportes",f.apo)+L("Experiencia",f.exp)+L("Méritos",f.cur)+L("Habilidades",arr(f.hab).join(", "))+L("Idiomas",f.idi)+L("Modalidad y franja",[f.mod,arr(f.fr).join("/")].filter(Boolean).join(" · "))}
 function sendMsg(w){const a=V.tab=="rh"?SEL():A(),i=$("mm"),t=i.value.trim();if(!t)return;a.msgs.push({w,t});save();render()}
-function rh(){if(!V.rh)return `<h2>Dirección de Recursos Humanos</h2><div class="card"><label>Clave de acceso</label><input id="k" type="password"><div class="row"><button class="btn" onclick="entrar()">Ingresar</button></div>${V.err?`<div class="err">${V.err}</div>`:""}<p class="hint">Acceso con clave única. La da el administrador C1 a cada miembro de RR. HH.</p></div>`;
+function rh(){if(!V.rh)return `<h2>Dirección de Recursos Humanos</h2><div class="card"><label>Clave de acceso</label><input id="k" type="password" autocomplete="current-password"><div class="row"><button class="btn" onclick="entrar()">Ingresar</button></div>${V.err?`<div class="err">${V.err}</div>`:""}<p class="hint">Acceso con clave única. La da el administrador C1 a cada miembro de RR. HH.</p></div>`;
 const adm=V.who&&V.who.adm,top=`<div class="card"><b>${esc(V.who.cup)}</b> ${adm?"· Administrador C1":"· RR. HH."} <button class="btn l" style="float:right" onclick="V.rh=false;V.who=null;V.sel=null;render()">Salir</button></div>`;
 const a=DB.apps.find(x=>x.code==V.sel);
 if(!a)return `${top}${adm?staffPanel():""}<h2>Postulaciones</h2><div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${DB.apps.map(x=>`<tr><td>${x.code}</td><td>${esc(x.f.nom+" "+x.f.ape)}</td><td>${PUESTOS[x.f.pu].n}</td><td>${x.et.map(s=>ETL[s][1]).join(" ")}</td><td><span class="pill">${x.res=="ap"?"Aprobada":x.res=="re"?"Rechazada":"En proceso"}</span></td><td><button class="btn" onclick="V.sel='${x.code}';V.vk=null;V.dok=false;V.err='';render()">Abrir</button></td></tr>`).join("")||'<tr><td colspan="6">Todavía no hay postulaciones en este dispositivo.</td></tr>'}</table></div>${adm?auditPanel():""}`;
@@ -585,7 +584,7 @@ return `${top}<button class="btn l" onclick="V.sel=null;render()">← Volver</bu
 <div class="card"><h3 style="margin-top:0">Documentos y foto</h3>${docs(a,true)}${a.f.foto?`<p><a class="btn l" href="${a.f.foto}" download="foto-${a.code}.jpg">Descargar foto en alta calidad</a></p>`:""}<label>Reemplazar fotografía</label><input type="file" accept="image/*" onchange="photo(this)">${V.err?`<div class="err">${V.err}</div>`:""}</div>
 <div class="card"><h3 style="margin-top:0">Lo que envió</h3><div class="g">${summary(f)}</div></div>
 <div class="card"><h3 style="margin-top:0">Mensajes</h3>${a.msgs.map(m=>`<div class="msg ${m.w}">${esc(m.t)}</div>`).join("")}<div style="display:flex;gap:8px;margin-top:8px"><input id="mm" placeholder="Mensaje al postulante..."><button class="btn v" onclick="sendMsg('t')">Enviar</button></div></div>${a.cred?credCard(a):""}
-${canalRH(a,"san","Sanciones")}${canalRH(a,"cert","Certificaciones (imagen o PDF)",1)}${histRH(a)}<div class="card"><h3 style="margin-top:0;color:#b42318">Eliminar postulación</h3><p class="hint">Requiere el código único de las autoridades C1 (Fundador y Presidente del Consejo de Administración). Es irreversible.</p><input id="dc" type="password" placeholder="Código de autorización"><div class="row"><button class="btn r" onclick="del()">Verificar código</button></div><div id="dm"></div></div>`}
+${canalRH(a,"san","Sanciones")}${canalRH(a,"cert","Certificaciones (imagen o PDF)",1)}${histRH(a)}<div class="card"><h3 style="margin-top:0;color:#b42318">Eliminar postulación</h3><p class="hint">Requiere el código único de las autoridades C1 (Fundador y Presidente del Consejo de Administración). Es irreversible.</p><input id="dc" type="password" autocomplete="off" placeholder="Código de autorización"><div class="row"><button class="btn r" onclick="del()">Verificar código</button></div><div id="dm"></div></div>`}
 const SEL=()=>DB.apps.find(x=>x.code==V.sel);
 const DELH="c942d5f599addda517c2e976da30642aeb36e92b86b732d389f0c1e9ac8b3f08",DL={fdoc:"Documento de identidad (frente)",fdoc2:"Documento de identidad (reverso)",fresp:"Documento de respaldo",fcv:"Currículum"};
 function docs(a,ed){const fs=a.f.files||{},ks=["fdoc","fdoc2","fresp","fcv"],R=ks.filter(k=>fs[k]||ed);if(!R.length)return'<p class="hint">Sin archivos guardados.</p>';return R.map(x=>`<div style="margin:10px 0"><b>${DL[x]}</b> ${fs[x]?`<span class="hint">${esc(fs[x].name)} · ${Math.round((fs[x].size||0)/1024)} KB</span> <button class="btn l" onclick="ver('${x}')">${V.vk==x?"Ocultar":"Ver"}</button>`:'<span class="hint">sin archivo</span>'}${ed?`<br><input type="file" accept="image/*,application/pdf" onchange="upl('${x}',this)" style="margin-top:6px"><span class="hint">Reemplazar (hasta 2500 KB)</span>`:""}${V.vk==x?(V.vt=="application/pdf"?`<iframe src="${V.vurl}" style="width:100%;height:520px;border:1px solid var(--bd);border-radius:8px;margin-top:8px"></iframe>`:`<img src="${V.vurl}" style="max-width:100%;margin-top:8px;border-radius:8px">`):""}</div>`).join("")+(a.f.foto&&!ed?`<div style="margin:8px 0"><b>Fotografía de perfil</b><br><img src="${a.f.foto}" style="width:96px;height:96px;border-radius:50%;object-fit:cover"></div>`:"")}
@@ -658,8 +657,8 @@ render();
 })();
 </script>
 <script>render(true);</script>
-<script src="./sapev-portal.js?v=5"></script>
-<script type="module" src="./sapev-firebase.js?v=15" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script src="./sapev-portal.js?v=6"></script>
+<script type="module" src="./sapev-firebase.js?v=16" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -2785,7 +2784,7 @@ render();
         ? `<div class="card" style="border-color:#f3c7c7">
             <h3 style="margin-top:0;color:#b42318">Limpiar datos de prueba (iniciar desde cero)</h3>
             <p class="hint">Elimina todas las postulaciones, archivos, mensajes, sanciones, certificaciones, candados, chat interno, chat grupal de voluntarios, verificaciones QR públicas y registros de auditoría de prueba. Conserva los accesos de C1-ADMIN, las claves de RR. HH. y la configuración de convocatorias. Requiere el código de autorización C1.</p>
-            <input id="wc" type="password" placeholder="Código de autorización C1">
+            <input id="wc" type="password" autocomplete="off" placeholder="Código de autorización C1">
             <div class="row" style="justify-content:flex-start"><button class="btn r" onclick="verifyWipeCode()" ${cloudBusy ? "disabled" : ""}>Verificar código</button></div>
             <div id="wm"></div>
           </div>`
@@ -2839,7 +2838,7 @@ render();
     const toList = (v) => Array.isArray(v) ? v : (typeof v === "string" && v.trim() ? v.split(/,(?![^()]*\))/).map(s => s.trim()).filter(Boolean) : []);
     const accountCard = adm
       ? (!a.ownerUid
-        ? `<div class="card"><h3 style="margin-top:0">Cuenta de acceso del postulante</h3><p class="hint">Esta postulación fue importada y aún no tiene una contraseña vinculada para que el postulante ingrese desde cualquier dispositivo.</p><div class="g"><div><label>Correo electrónico</label><input id="lv_mail" type="email" value="${esc(a.ownerEmail || f.mail || "")}"></div><div><label>Contraseña inicial (8+ caracteres)</label><input id="lv_pw" placeholder="Mínimo 8 caracteres" autocomplete="off"></div></div><div class="row"><button class="btn v" onclick="linkVolunteerAccount('${esc(a.code)}')" ${cloudBusy ? "disabled" : ""}>Crear cuenta y vincular</button></div></div>`
+        ? `<div class="card"><h3 style="margin-top:0">Cuenta de acceso del postulante</h3><p class="hint">Esta postulación fue importada y aún no tiene una contraseña vinculada para que el postulante ingrese desde cualquier dispositivo.</p><div class="g"><div><label>Correo electrónico</label><input id="lv_mail" type="email" autocomplete="email" value="${esc(a.ownerEmail || f.mail || "")}"></div><div><label>Contraseña inicial (8+ caracteres)</label><input id="lv_pw" placeholder="Mínimo 8 caracteres" autocomplete="off"></div></div><div class="row"><button class="btn v" onclick="linkVolunteerAccount('${esc(a.code)}')" ${cloudBusy ? "disabled" : ""}>Crear cuenta y vincular</button></div></div>`
         : `<div class="card"><h3 style="margin-top:0">Cuenta del postulante / voluntario</h3><p>Correo de acceso: <b>${esc(a.ownerEmail || f.mail || "")}</b></p><p class="hint">Solo el Administrador C1 puede restablecer contraseñas o cambiar el usuario/correo (Gmail). Al cambiar el usuario, el correo anterior queda desvinculado de este perfil y la persona ingresará con el nuevo correo y la contraseña temporal asignada.</p><div class="row" style="justify-content:flex-start">${resetConfirmCode === a.code
           ? `<button class="btn r" data-code="${esc(a.code)}" onclick="confirmResetPw(this.dataset.code)" ${cloudBusy ? "disabled" : ""}>Confirmar envío de enlace</button><button class="btn l" onclick="cancelResetPw()">Cancelar</button>`
           : `<button class="btn l" data-code="${esc(a.code)}" onclick="askResetPw(this.dataset.code)" ${cloudBusy ? "disabled" : ""}>Restablecer contraseña</button>`
@@ -2930,7 +2929,7 @@ render();
       <div class="card"><h3 style="margin-top:0">Mensajes</h3>${(a.msgs || []).map(m => `<div class="msg ${m.w}">${esc(m.t)}</div>`).join("")}<div style="display:flex;gap:8px;margin-top:8px"><input id="mm" placeholder="Mensaje al postulante..." onkeydown="if(event.key=='Enter')sendMsg('t')"><button class="btn v" onclick="sendMsg('t')">Enviar</button></div></div>
       ${a.cred ? credCard(a) : ""}
       ${canalRH(a, "san", "Sanciones")}${canalRH(a, "cert", "Certificaciones (imagen o PDF)", 1)}${histRH(a)}
-      ${adm ? `<div class="card"><h3 style="margin-top:0;color:#b42318">Eliminar postulación</h3><p class="hint">Requiere el código único de las autoridades C1 (Fundador y Presidente del Consejo de Administración). Es irreversible.</p><input id="dc" type="password" placeholder="Código de autorización"><div class="row"><button class="btn r" onclick="del()">Verificar código</button></div><div id="dm"></div></div>` : ""}`;
+      ${adm ? `<div class="card"><h3 style="margin-top:0;color:#b42318">Eliminar postulación</h3><p class="hint">Requiere el código único de las autoridades C1 (Fundador y Presidente del Consejo de Administración). Es irreversible.</p><input id="dc" type="password" autocomplete="off" placeholder="Código de autorización"><div class="row"><button class="btn r" onclick="del()">Verificar código</button></div><div id="dm"></div></div>` : ""}`;
   };
 
   render = function (keep) {

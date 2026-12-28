@@ -170,7 +170,10 @@
         "at": { "type": "number" },
         "u": { "type": "string", "maxLength": 200 },
         "actorUid": { "type": "string", "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
       },
       "required": ["points", "reasonKey", "reason", "note", "at", "u", "actorUid", "createdAt"]
     },

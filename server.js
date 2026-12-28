@@ -52,6 +52,11 @@ app.get("/sw.js", (_req, res) => {
   res.sendFile(path.join(__dirname, "sw.js"));
 });
 
+app.get("/favicon.ico", (_req, res) => {
+  res.type("image/png").setHeader("Cache-Control", "public, max-age=604800");
+  res.sendFile(path.join(__dirname, "icon-192.png"));
+});
+
 for (const iconFile of ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]) {
   app.get(`/${iconFile}`, (_req, res) => {
     res.type("image/png").setHeader("Cache-Control", "public, max-age=604800");

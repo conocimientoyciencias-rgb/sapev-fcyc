@@ -289,7 +289,7 @@ service cloud.firestore {
     function isValidMeritPoint(data) {
       return data.keys().hasAll(['points', 'reasonKey', 'reason', 'note', 'at', 'u', 'actorUid', 'createdAt']) &&
         data.keys().hasOnly(['points', 'reasonKey', 'reason', 'note', 'at', 'u', 'actorUid', 'createdAt']) &&
-        data.points is number && data.points >= -5000 && data.points <= 5000 &&
+        data.points is number && data.points >= -100000 && data.points <= 100000 && data.points != 0 &&
         isStrLen(data.reasonKey, 60) && data.reasonKey.size() >= 1 &&
         isStrLen(data.reason, 200) && data.reason.size() >= 1 &&
         isStrLen(data.note, 500) &&
@@ -297,6 +297,16 @@ service cloud.firestore {
         isStrLen(data.u, 200) &&
         isStrLen(data.actorUid, 128) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidMeritPointUpdate(data) {
+      return data.points is number && data.points >= -100000 && data.points <= 100000 && data.points != 0 &&
+        isStrLen(data.reasonKey, 60) && data.reasonKey.size() >= 1 &&
+        isStrLen(data.reason, 200) && data.reason.size() >= 1 &&
+        isStrLen(data.note, 500) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+        (!('updatedBy' in data) || isStrLen(data.updatedBy, 200)) &&
+        (!('updatedByUid' in data) || isStrLen(data.updatedByUid, 128));
     }
 
     function isValidFileMeta(data) {
@@ -911,7 +921,13 @@ service cloud.firestore {
           incoming().actorUid == request.auth.uid &&
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/applications/$(appId));
-        allow update: if false;
+        allow update: if isStaff() &&
+          isValidId(appId) &&
+          isValidId(pointId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['points', 'reasonKey', 'reason', 'note', 'updatedAt', 'updatedBy', 'updatedByUid']) &&
+          isValidMeritPointUpdate(incoming()) &&
+          (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
+          (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid);
         allow delete: if isAdmin() && isValidId(appId) && isValidId(pointId);
       }
 

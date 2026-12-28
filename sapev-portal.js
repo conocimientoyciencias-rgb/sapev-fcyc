@@ -364,6 +364,8 @@
     delOrgConfirm: "",
     dmUnsendConfirm: "",
     editOrgId: "",
+    editPointCode: "",
+    editPointId: "",
     drafts: {
       postText: "",
       postTag: "publicacion",
@@ -385,6 +387,10 @@
       ptReasonKey: "tarea_exitosa",
       ptCustom: "",
       ptNote: "",
+      editPtVal: "",
+      editPtReasonKey: "otro",
+      editPtReason: "",
+      editPtNote: "",
       joinedDateByCode: {},
       orgUnit: "consejo_admin",
       orgAppCode: "",
@@ -402,6 +408,7 @@
 
   let clockTimer = null;
   let lastCtx = null;
+  const lastMeritByCode = {};
 
   function pad2(n) { return String(n).padStart(2, "0"); }
   function todayYmd() {
@@ -631,23 +638,25 @@
     return calcPoints(appObj && appObj.pts) >= CERT_MIN_POINTS && calcTenureMonths(appObj) >= CERT_MIN_MONTHS;
   }
 
-  function renderProgressRing(value, max, label, sub, color) {
+  function renderProgressRing(value, max, label, sub, color, maxPrefix) {
     const safeMax = Math.max(1, Number(max) || 1);
     const safeVal = Math.max(0, Number(value) || 0);
-    const pct = Math.min(100, Math.round((safeVal / safeMax) * 100));
+    const rawPct = Math.round((safeVal / safeMax) * 100);
+    const barPct = Math.min(100, rawPct);
     const r = 42;
     const circ = 2 * Math.PI * r;
-    const offset = circ - (pct / 100) * circ;
+    const offset = circ - (barPct / 100) * circ;
     const stroke = color || "var(--vd)";
+    const denomLabel = `${maxPrefix || "/ "}${safeMax}`;
     return `<div class="ring-card">
       <div class="ring-box">
         <svg viewBox="0 0 100 100" class="ring-svg" aria-hidden="true">
           <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--bd)" stroke-width="9"></circle>
           <circle cx="50" cy="50" r="${r}" fill="none" stroke="${stroke}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" transform="rotate(-90 50 50)"></circle>
         </svg>
-        <div class="ring-center"><b>${safeVal}</b><span>/ ${safeMax}</span></div>
+        <div class="ring-center"><b>${safeVal}</b><span>${denomLabel}</span></div>
       </div>
-      <div class="ring-meta"><b>${label}</b><span class="hint">${sub} (${pct}%)</span></div>
+      <div class="ring-meta"><b>${label}</b><span class="hint">${sub} (${rawPct}%)</span></div>
     </div>`;
   }
 
@@ -1035,6 +1044,7 @@
 
   function renderRhMeritCard(a, isAdmin, cloudBusy, esc, fmt) {
     const ptsList = Array.isArray(a.pts) ? a.pts : [];
+    lastMeritByCode[a.code] = ptsList;
     const totalPts = calcPoints(ptsList);
     const tenure = calcTenureMonths(a);
     const eligible = totalPts >= CERT_MIN_POINTS && tenure >= CERT_MIN_MONTHS;
@@ -1042,21 +1052,61 @@
     const selectedReason = MERIT_REASONS.find((r) => r.key === d.ptReasonKey) || MERIT_REASONS[0];
     const isOtro = selectedReason.key === "otro";
     const defaultVal = d.ptVal !== "" ? d.ptVal : (selectedReason.pts !== null ? String(selectedReason.pts) : "");
+    const ptsSub = totalPts > CERT_MIN_POINTS
+      ? `Meta superada (+${totalPts - CERT_MIN_POINTS} ptos. extra)`
+      : (totalPts === CERT_MIN_POINTS ? "Mínimo alcanzado" : `Faltan ${CERT_MIN_POINTS - totalPts} ptos.`);
 
     const rows = ptsList.map((p) => {
+      const isEditing = Boolean(p.id && ui.editPointCode === a.code && ui.editPointId === p.id);
+      if (isEditing) {
+        return `<div class="pt-row" style="display:block;background:var(--surf);border:1px solid var(--cel-b);border-radius:10px;padding:12px;margin:8px 0">
+          <div style="font-weight:700;font-size:13px;color:var(--teal);margin-bottom:8px">Editar ítem de puntaje</div>
+          <div class="pt-form-row">
+            <div class="pt-num-wrap">
+              <label style="margin-top:0">Puntos</label>
+              <div style="display:flex;align-items:center;gap:6px">
+                <input id="ept_val" type="number" min="-100000" max="100000" value="${esc(d.editPtVal)}" oninput="SapevPortal.setDraft('editPtVal',this.value)" style="width:116px;font-weight:700;text-align:center">
+                <span style="font-weight:700;color:var(--teal);white-space:nowrap">Ptos.</span>
+              </div>
+            </div>
+            <div style="flex:1;min-width:210px">
+              <label style="margin-top:0">Categoría del Reglamento (opcional)</label>
+              <select id="ept_rkey" onchange="SapevPortal.pickEditMeritReason(this.value)">
+                ${MERIT_REASONS.map((r) => `<option value="${esc(r.key)}"${d.editPtReasonKey === r.key ? " selected" : ""}>${esc(r.label)}${r.pts !== null ? ` (${r.pts} ptos.)` : ""}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label>Tema / motivo del ítem</label>
+            <input id="ept_reason" maxlength="200" placeholder="Escribí o editá el tema de este puntaje..." value="${esc(d.editPtReason)}" oninput="SapevPortal.setDraft('editPtReason',this.value)">
+          </div>
+          <div>
+            <label>Observación opcional</label>
+            <input id="ept_note" maxlength="500" placeholder="Detalle opcional..." value="${esc(d.editPtNote)}" oninput="SapevPortal.setDraft('editPtNote',this.value)">
+          </div>
+          <div class="row" style="justify-content:flex-start;margin-top:10px">
+            <button type="button" class="btn v" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.saveEditPoint(this.dataset.code,this.dataset.id)" ${ui.busy || cloudBusy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Guardar cambios"}</button>
+            <button type="button" class="btn l" onclick="SapevPortal.cancelEditPoint()" ${ui.busy ? "disabled" : ""}>Cancelar</button>
+          </div>
+        </div>`;
+      }
+      const editBtn = p.id
+        ? ` <button type="button" class="org-link" style="font-size:11.5px;margin-left:6px" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.startEditPoint(this.dataset.code,this.dataset.id)">Editar</button>`
+        : "";
       const delBtn = isAdmin && p.id
         ? (ui.delPointConfirm === p.id
           ? ` <button type="button" class="btn r" style="padding:2px 8px;min-height:26px;font-size:11.5px" data-code="${esc(a.code)}" data-id="${esc(p.id)}" onclick="SapevPortal.confirmDelPoint(this.dataset.code,this.dataset.id)">Eliminar</button> <button type="button" class="btn l" style="padding:2px 8px;min-height:26px;font-size:11.5px" onclick="SapevPortal.cancelDelPoint()">No</button>`
           : ` <button type="button" class="doc-rm" data-id="${esc(p.id)}" onclick="SapevPortal.askDelPoint(this.dataset.id)">Quitar</button>`)
         : "";
       const val = Number(p.points) || 0;
+      const editedTag = p.updatedBy || p.updatedAt ? ` · editado${p.updatedBy ? ` (${esc(p.updatedBy)})` : ""}` : "";
       return `<div class="pt-row">
         <div>
           <span class="pt-badge ${val < 0 ? "neg" : ""}">${val > 0 ? "+" : ""}${val} Ptos.</span>
           <b>${esc(p.reason || "")}</b>
           ${p.note ? `<div class="hint">${esc(p.note)}</div>` : ""}
         </div>
-        <div class="hint" style="text-align:right;white-space:nowrap">${fmt(p.at)} · ${esc(p.u || "RR. HH.")}${delBtn}</div>
+        <div class="hint" style="text-align:right;white-space:nowrap">${fmt(p.at)} · ${esc(p.u || "RR. HH.")}${editedTag}${editBtn}${delBtn}</div>
       </div>`;
     }).join("") || `<p class="hint">Todavía no se cargaron puntos de mérito.</p>`;
 
@@ -1070,12 +1120,13 @@
     return `<div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <h3 style="margin:0">Puntuación de mérito y Certificado (Art. 14)</h3>
-        <span class="pill" style="background:${eligible ? "var(--ok-bg)" : "var(--cel-l)"};color:${eligible ? "var(--ok-tx)" : "var(--teal)"};border-color:${eligible ? "var(--ok-bd)" : "var(--cel-b)"}">${eligible ? "✓ Apto/a para Certificado" : "En progreso"}</span>
+        <span class="pill" style="background:${eligible ? "var(--ok-bg)" : "var(--cel-l)"};color:${eligible ? "var(--ok-tx)" : "var(--teal)"};border-color:${eligible ? "var(--ok-bd)" : "var(--cel-b)"}">${eligible ? `✓ Apto/a para Certificado (${totalPts} ptos.)` : "En progreso"}</span>
       </div>
       <div class="ring-grid" style="margin-top:12px">
-        ${renderProgressRing(totalPts, CERT_MIN_POINTS, "Puntos acumulados", totalPts >= CERT_MIN_POINTS ? "Meta alcanzada" : `Faltan ${CERT_MIN_POINTS - totalPts} ptos.`, totalPts >= CERT_MIN_POINTS ? "var(--vd)" : "var(--az)")}
+        ${renderProgressRing(totalPts, CERT_MIN_POINTS, "Puntos acumulados", ptsSub, totalPts >= CERT_MIN_POINTS ? "var(--vd)" : "var(--az)", "mín. ")}
         ${renderProgressRing(tenure, CERT_MIN_MONTHS, "Antigüedad", tenureSub, tenure >= CERT_MIN_MONTHS ? "var(--vd)" : "#0e7490")}
       </div>
+      <div class="hint" style="margin-top:6px">1000 ptos. es el mínimo para el Certificado; el puntaje puede superar los 1000 sin tope. Podés editar el tema, puntos u observación de cada ítem cargado.</div>
       ${ui.notice ? `<div class="ok-b">${esc(ui.notice)}</div>` : ""}
       ${ui.error ? `<div class="err">${esc(ui.error)}</div>` : ""}
       <div class="pt-form">
@@ -1096,7 +1147,7 @@
           <div class="pt-num-wrap">
             <label style="margin-top:0">Puntos</label>
             <div style="display:flex;align-items:center;gap:6px">
-              <input id="pt_val" type="number" min="-5000" max="5000" placeholder="___" value="${esc(defaultVal)}" oninput="SapevPortal.setDraft('ptVal',this.value)" style="width:110px;font-weight:700;text-align:center">
+              <input id="pt_val" type="number" min="-100000" max="100000" placeholder="___" value="${esc(defaultVal)}" oninput="SapevPortal.setDraft('ptVal',this.value)" style="width:116px;font-weight:700;text-align:center">
               <span style="font-weight:700;color:var(--teal);white-space:nowrap">Ptos.</span>
             </div>
           </div>
@@ -1629,22 +1680,23 @@
           </div>
           <div class="portal-clock-box"><span id="portalClock">Argentina</span></div>
         </div>
-        <div class="m">${eligible ? "✓ ¡Cumplís los requisitos para el Certificado (1000+ puntos y 12+ meses de antigüedad)!" : "Bienvenido/a a tu panel de «Mi cuenta». Consultá el organigrama, conectá con la comunidad y revisá tus próximos eventos."}</div>
+        <div class="m">${eligible ? `✓ ¡Cumplís los requisitos para el Certificado (${totalPts} puntos y ${tenure} meses de antigüedad)! Podés seguir sumando puntos sin tope.` : "Bienvenido/a a tu panel de «Mi cuenta». Consultá el organigrama, conectá con la comunidad y revisá tus próximos eventos."}</div>
       </div>
 
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
           <h3 style="margin:0">Camino al Certificado</h3>
-          <span class="pill" style="background:${eligible ? "var(--ok-bg)" : "var(--cel-l)"};color:${eligible ? "var(--ok-tx)" : "var(--teal)"}">${eligible ? "✓ Requisitos cumplidos" : "Meta: 1000 ptos. y 12 meses"}</span>
+          <span class="pill" style="background:${eligible ? "var(--ok-bg)" : "var(--cel-l)"};color:${eligible ? "var(--ok-tx)" : "var(--teal)"}">${eligible ? `✓ Requisitos cumplidos (${totalPts} ptos.)` : "Mínimo: 1000 ptos. y 12 meses"}</span>
         </div>
         <div class="ring-grid" style="margin-top:12px">
-          ${renderProgressRing(totalPts, CERT_MIN_POINTS, "Puntos de mérito", totalPts >= CERT_MIN_POINTS ? "Objetivo alcanzado" : `Faltan ${CERT_MIN_POINTS - totalPts} ptos.`, totalPts >= CERT_MIN_POINTS ? "var(--vd)" : "var(--az)")}
+          ${renderProgressRing(totalPts, CERT_MIN_POINTS, "Puntos de mérito", totalPts > CERT_MIN_POINTS ? `Objetivo superado · +${totalPts - CERT_MIN_POINTS} ptos. extra` : (totalPts === CERT_MIN_POINTS ? "Objetivo alcanzado" : `Faltan ${CERT_MIN_POINTS - totalPts} ptos.`), totalPts >= CERT_MIN_POINTS ? "var(--vd)" : "var(--az)", "mín. ")}
           ${renderProgressRing(tenure, CERT_MIN_MONTHS, "Antigüedad", (() => {
             const hasJ = /^\d{4}-\d{2}-\d{2}$/.test(String((app && app.joinedDate) || ""));
             const prefix = hasJ ? `Desde ${formatFullDateEs(app.joinedDate)} · ` : "Fecha provisoria · ";
             return tenure >= CERT_MIN_MONTHS ? `${prefix}Objetivo alcanzado` : `${prefix}Faltan ${CERT_MIN_MONTHS - tenure} mes(es)`;
           })(), tenure >= CERT_MIN_MONTHS ? "var(--vd)" : "#0e7490")}
         </div>
+        <div class="hint" style="margin-top:6px">1000 ptos. es el mínimo para obtener el Certificado; podés superar esa cantidad y seguir acumulando puntos.</div>
         <div style="margin-top:14px">${ptsHistoryHtml}</div>
       </div>
 
@@ -2293,6 +2345,67 @@
         ui.notice = `Se cargaron ${pts > 0 ? "+" : ""}${pts} puntos por «${reasonText}».`;
       } catch (e) {
         ui.error = e instanceof Error ? e.message : "No se pudieron cargar los puntos.";
+      } finally {
+        ui.busy = false;
+        if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+      }
+    },
+    startEditPoint(code, id) {
+      const list = lastMeritByCode[code] || [];
+      const item = list.find((p) => p && p.id === id);
+      if (!item) return;
+      ui.editPointCode = code;
+      ui.editPointId = id;
+      ui.delPointConfirm = "";
+      ui.notice = "";
+      ui.error = "";
+      const known = MERIT_REASONS.some((r) => r.key === item.reasonKey);
+      ui.drafts.editPtReasonKey = known ? item.reasonKey : "otro";
+      ui.drafts.editPtReason = String(item.reason || "");
+      ui.drafts.editPtVal = String(Number(item.points) || "");
+      ui.drafts.editPtNote = String(item.note || "");
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    cancelEditPoint() {
+      ui.editPointCode = "";
+      ui.editPointId = "";
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    pickEditMeritReason(key) {
+      ui.drafts.editPtReasonKey = key;
+      const r = MERIT_REASONS.find((x) => x.key === key);
+      if (r && r.key !== "otro") {
+        ui.drafts.editPtReason = r.label;
+        if (r.pts !== null) ui.drafts.editPtVal = String(r.pts);
+      }
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    async saveEditPoint(code, id) {
+      if (!lastCtx || !lastCtx.cloud || typeof lastCtx.cloud.updateMeritPoint !== "function") return;
+      const d = ui.drafts;
+      const pts = Number(d.editPtVal);
+      const reasonText = String(d.editPtReason || "").trim();
+      if (!Number.isFinite(pts) || pts === 0) return setNotice("", "Ingresá una cantidad válida de puntos (distinta de 0).");
+      if (!reasonText) return setNotice("", "El tema o motivo del ítem no puede quedar vacío.");
+      const uLabel = (lastCtx.staffRole && lastCtx.staffRole.staffCup) || "RR. HH.";
+      ui.busy = true;
+      ui.notice = "";
+      ui.error = "";
+      if (lastCtx.onRender) lastCtx.onRender(true);
+      try {
+        await lastCtx.cloud.updateMeritPoint(code, id, {
+          points: pts,
+          reasonKey: d.editPtReasonKey || "otro",
+          reason: reasonText,
+          note: d.editPtNote || "",
+        }, uLabel);
+        await lastCtx.cloud.addHistory(code, `Puntaje editado: ${pts > 0 ? "+" : ""}${Math.round(pts)} ptos. (${reasonText})`, "staff").catch(() => {});
+        await lastCtx.cloud.addAuditLog(uLabel, code, `Editó ítem de puntaje — ${pts > 0 ? "+" : ""}${Math.round(pts)} ptos. · ${reasonText}`).catch(() => {});
+        ui.editPointCode = "";
+        ui.editPointId = "";
+        ui.notice = `Ítem actualizado: ${pts > 0 ? "+" : ""}${Math.round(pts)} ptos. — «${reasonText}».`;
+      } catch (e) {
+        ui.error = e instanceof Error ? e.message : "No se pudo actualizar el ítem de puntaje.";
       } finally {
         ui.busy = false;
         if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
