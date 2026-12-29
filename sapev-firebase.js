@@ -184,6 +184,26 @@ function clip(val, maxLen) {
   return String(val ?? "").slice(0, maxLen);
 }
 
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+
+function safeRasterDataUrl(raw, maxLen = 195000) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s || s.length > maxLen) return "";
+  return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ? s : "";
+}
+
+function safeFileMime(raw) {
+  const t = String(raw || "").trim().toLowerCase().split(";")[0];
+  return ALLOWED_UPLOAD_MIMES.has(t) ? t : "application/octet-stream";
+}
+
 function normalizeStrList(val) {
   if (Array.isArray(val)) return val.slice(0, 30).map((x) => clip(x, 120)).filter(Boolean);
   if (typeof val === "string" && val.trim()) {
@@ -203,7 +223,7 @@ function sanitizeForm(raw) {
   for (const k of keys) {
     const v = f[k];
     if (k === "foto") {
-      out.foto = typeof v === "string" ? v.slice(0, 195000) : "";
+      out.foto = safeRasterDataUrl(v, 195000);
     } else if (k === "files" && v && typeof v === "object") {
       const cleanFiles = {};
       for (const fk of Object.keys(v).slice(0, 10)) {
@@ -256,8 +276,8 @@ function toAppPayload(appObj, ownerUid, ownerEmail, isCreate) {
     cup: clip(appObj.cup || "", 60),
     cargos: clip(appObj.cargos || "", 2000),
     rot: clip(appObj.rot || "", 40),
-    qrUrl: clip(appObj.qrUrl || "", 500),
-    qrImg: clip(appObj.qrImg || "", 158000),
+    qrUrl: /^(javascript|data|vbscript):/i.test(String(appObj.qrUrl || "").trim()) ? "" : clip(appObj.qrUrl || "", 500),
+    qrImg: safeRasterDataUrl(appObj.qrImg, 158000),
     cred: Boolean(appObj.cred),
     credAt: Number(appObj.credAt) || 0,
     updatedAt: serverTimestamp(),
@@ -360,7 +380,7 @@ function dataUrlToBlob(dataUrl) {
   const bin = atob(m[2]);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: m[1] || "application/octet-stream" });
+  return new Blob([bytes], { type: safeFileMime(m[1]) });
 }
 
 const DEFAULT_CLOSED_MESSAGE = "Muchas gracias por tu interés en formar parte de nuestro equipo. En este momento las postulaciones se encuentran cerradas. Te invitamos a estar atento/a a nuestras redes sociales para enterarte de las próximas convocatorias.";
@@ -1919,8 +1939,13 @@ export const SapevCloud = {
     const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
     if (!user || !fileObj) return null;
+    const rawMime = String(fileObj.type || "").trim().toLowerCase().split(";")[0];
+    if (!ALLOWED_UPLOAD_MIMES.has(rawMime)) {
+      throw new Error("Solo se permiten archivos PDF o imágenes JPG, PNG, WEBP o GIF.");
+    }
     const processed = await compressImageIfNeeded(fileObj);
     const dataUrl = await readAsDataUrl(processed);
+    const safeMime = safeFileMime(processed.type || fileObj.type);
     const chunks = [];
     for (let i = 0; i < dataUrl.length; i += CHUNK_SIZE) {
       chunks.push(dataUrl.slice(i, i + CHUNK_SIZE));
@@ -1933,7 +1958,7 @@ export const SapevCloud = {
     try {
       await setDoc(doc(db, "applications", code, "files", fileId), {
         name: clip(processed.name || fileObj.name || "archivo", 240),
-        type: clip(processed.type || fileObj.type || "application/octet-stream", 120),
+        type: clip(safeMime, 120),
         size: Math.min(Number(processed.size) || 0, 2621440),
         chunkCount: chunks.length,
         uploadedByUid: user.uid,
@@ -1950,7 +1975,7 @@ export const SapevCloud = {
       return {
         fileId,
         name: clip(processed.name || fileObj.name || "archivo", 240),
-        type: clip(processed.type || fileObj.type || "application/octet-stream", 120),
+        type: clip(safeMime, 120),
         size: Math.min(Number(processed.size) || 0, 2621440),
       };
     } catch (err) {
@@ -2266,10 +2291,9 @@ export const SapevCloud = {
     const birthMonth = mIso ? Math.min(Math.max(Number(mIso[2]), 0), 12) : (mLat ? Math.min(Math.max(Number(mLat[2]), 0), 12) : (Number(existingProfile.birthMonth) || 0));
     const birthDay = mIso ? Math.min(Math.max(Number(mIso[3]), 0), 31) : (mLat ? Math.min(Math.max(Number(mLat[1]), 0), 31) : (Number(existingProfile.birthDay) || 0));
     const displayName = clip(`${f.nom || ""} ${f.ape || ""}`.trim() || existingProfile.displayName || "Voluntario/a", 200);
-    const candPhoto = typeof extra.photo === "string"
-      ? extra.photo
-      : (typeof f.foto === "string" && f.foto.startsWith("data:image/") ? f.foto : (existingProfile.photo || ""));
-    const rawPhoto = candPhoto && candPhoto.length <= 195000 ? candPhoto : (existingProfile.photo && existingProfile.photo.length <= 195000 ? existingProfile.photo : "");
+    const rawPhoto = safeRasterDataUrl(extra.photo, 195000)
+      || safeRasterDataUrl(f.foto, 195000)
+      || safeRasterDataUrl(existingProfile.photo, 195000);
     const payload = {
       uid,
       appCode: clip(appObj.code || existingProfile.appCode || "", 40),
@@ -2386,7 +2410,7 @@ export const SapevCloud = {
       cup: clip(String(entry.cup || "").trim(), 60),
       appCode: clip(String(entry.appCode || "").trim(), 40),
       targetUid: clip(String(entry.targetUid || "").trim(), 128),
-      photo: typeof entry.photo === "string" && entry.photo.startsWith("data:image/") ? entry.photo.slice(0, 195000) : "",
+      photo: safeRasterDataUrl(entry.photo, 195000),
       vacant: Boolean(entry.vacant),
       order: Math.min(Math.max(Number(entry.order) || 10, 0), 9999),
       updatedAt: serverTimestamp(),
@@ -2417,12 +2441,12 @@ export const SapevCloud = {
     const user = auth.currentUser;
     if (!user) throw new Error("Iniciá sesión para publicar.");
     const text = clip(String(data.text || "").trim(), 3000);
-    const rawImg = typeof data.image === "string" && data.image.startsWith("data:image/") ? data.image.slice(0, 195000) : "";
+    const rawImg = safeRasterDataUrl(data.image, 195000);
     if (!text && !rawImg) throw new Error("Escribí un mensaje o agregá una imagen.");
     const allowedTags = ["publicacion", "idea", "proyecto", "evento", "logro", "consulta"];
     const tag = allowedTags.includes(data.tag) ? data.tag : "publicacion";
     const rawLink = String(data.link || "").trim();
-    const link = /^https?:\/\//i.test(rawLink) ? clip(rawLink, 500) : "";
+    const link = /^https?:\/\//i.test(rawLink) ? clip(rawLink.replace(/^https?:\/\//i, (m) => m.toLowerCase()), 500) : "";
     const isStaffAuthor = scope === "staff" && Boolean(state.staffRole.isStaff);
     const postId = makeId("post");
     const path = `social_posts/${postId}`;
@@ -2432,7 +2456,7 @@ export const SapevCloud = {
         authorName: clip(data.authorName || (isStaffAuthor ? (state.staffRole.staffCup || "RR. HH.") : "Voluntario/a"), 200),
         authorCat: clip(String(data.authorCat || (isStaffAuthor ? (state.staffRole.isAdmin ? "1" : "RH") : "")), 10),
         authorCountry: clip(String(data.authorCountry || "").toUpperCase(), 10),
-        authorPhoto: typeof data.authorPhoto === "string" && data.authorPhoto.startsWith("data:image/") ? data.authorPhoto.slice(0, 195000) : "",
+        authorPhoto: safeRasterDataUrl(data.authorPhoto, 195000),
         isStaffAuthor,
         tag,
         text,

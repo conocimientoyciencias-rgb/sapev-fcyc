@@ -72,6 +72,31 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen;
     }
 
+    function isSafeRasterDataUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (
+        val == '' || (
+          val.size() > 23 && (
+            val[0:22] == 'data:image/png;base64,' ||
+            val[0:23] == 'data:image/jpeg;base64,' ||
+            val[0:22] == 'data:image/jpg;base64,' ||
+            val[0:23] == 'data:image/webp;base64,' ||
+            val[0:22] == 'data:image/gif;base64,'
+          )
+        )
+      );
+    }
+
+    function isSafeHttpUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (
+        val == '' ||
+        (val.size() >= 8 && (val[0:8] == 'https://' || val[0:7] == 'http://'))
+      );
+    }
+
+    function isSafeUploadMime(val) {
+      return val in ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+    }
+
     // ---- Validation Blueprints ----
     function isConvocatoriaOpen() {
       return !exists(/databases/$(database)/documents/config/convocatoria) ||
@@ -141,7 +166,7 @@ service cloud.firestore {
         isStrLen(f.doc, 60) &&
         isStrLen(f.fn, 20) &&
         isStrLen(f.pu, 10) &&
-        (!('foto' in f) || isStrLen(f.foto, 200000)) &&
+        (!('foto' in f) || isSafeRasterDataUrl(f.foto, 200000)) &&
         (!('files' in f) || (f.files is map && f.files.keys().size() <= 10)) &&
         (!('prefs' in f) || (f.prefs is list && f.prefs.size() <= 30 && (f.prefs.size() == 0 || f.prefs[0] is string))) &&
         (!('hab' in f) || (f.hab is list && f.hab.size() <= 30 && (f.hab.size() == 0 || f.hab[0] is string))) &&
@@ -164,7 +189,7 @@ service cloud.firestore {
         isStrLen(data.cargos, 2000) &&
         isStrLen(data.rot, 40) &&
         isStrLen(data.qrUrl, 500) &&
-        isStrLen(data.qrImg, 160000) &&
+        isSafeRasterDataUrl(data.qrImg, 160000) &&
         data.cred is bool &&
         data.credAt is number &&
         (!('joinedDate' in data) || (data.joinedDate is string && data.joinedDate.size() <= 10 && data.joinedDate.matches('^$|^\\d{4}-\\d{2}-\\d{2}$'))) &&
@@ -212,7 +237,7 @@ service cloud.firestore {
         isStrLen(data.bio, 1200) &&
         isStrLen(data.interests, 300) &&
         isStrLen(data.links, 400) &&
-        isStrLen(data.photo, 195000) &&
+        isSafeRasterDataUrl(data.photo, 195000) &&
         data.birthMonth is number && data.birthMonth >= 0 && data.birthMonth <= 12 &&
         data.birthDay is number && data.birthDay >= 0 && data.birthDay <= 31 &&
         data.showBirthday == true &&
@@ -313,7 +338,7 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
         data.keys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
         isStrLen(data.name, 240) && data.name.size() >= 1 &&
-        isStrLen(data.type, 120) &&
+        isSafeUploadMime(data.type) &&
         data.size is number && data.size >= 0 && data.size <= 2621440 &&
         data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 8 &&
         isStrLen(data.uploadedByUid, 128) &&
@@ -360,7 +385,7 @@ service cloud.firestore {
         isStrLen(data.cup, 60) &&
         isStrLen(data.appCode, 40) &&
         isStrLen(data.targetUid, 128) &&
-        isStrLen(data.photo, 195000) &&
+        isSafeRasterDataUrl(data.photo, 195000) &&
         data.vacant is bool &&
         data.order is number && data.order >= 0 && data.order <= 9999 &&
         data.updatedAt is timestamp;
@@ -373,12 +398,12 @@ service cloud.firestore {
         isStrLen(data.authorName, 200) &&
         isStrLen(data.authorCat, 10) &&
         isStrLen(data.authorCountry, 10) &&
-        isStrLen(data.authorPhoto, 195000) &&
+        isSafeRasterDataUrl(data.authorPhoto, 195000) &&
         data.isStaffAuthor is bool &&
         data.tag in ['publicacion', 'idea', 'proyecto', 'evento', 'logro', 'consulta'] &&
         isStrLen(data.text, 3000) &&
-        isStrLen(data.image, 195000) &&
-        isStrLen(data.link, 500) &&
+        isSafeRasterDataUrl(data.image, 195000) &&
+        isSafeHttpUrl(data.link, 500) &&
         data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 100000 &&
         data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000 &&
         data.at is number &&
@@ -771,6 +796,7 @@ service cloud.firestore {
         isValidId(groupId) &&
         isValidCustomGroup(incoming()) &&
         incoming().createdByUid == request.auth.uid &&
+        (request.auth.uid in incoming().memberUids) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(groupId) &&

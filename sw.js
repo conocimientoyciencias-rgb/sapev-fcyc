@@ -1,4 +1,4 @@
-const CACHE_NAME = "sapev-shell-v12";
+const CACHE_NAME = "sapev-shell-v13";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

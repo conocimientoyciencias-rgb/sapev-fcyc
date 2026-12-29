@@ -471,6 +471,11 @@
     return /^https?:\/\//i.test(s) ? s : "";
   }
 
+  function safeImgSrc(raw) {
+    const s = String(raw || "").trim();
+    return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ? s : "";
+  }
+
   function calcPoints(ptsList) {
     return (ptsList || []).reduce((sum, p) => sum + (Number(p && p.points) || 0), 0);
   }
@@ -725,12 +730,15 @@
   function avatarHtml(photo, name, cat, CAT, size, flagCode, FLAG_IMGS) {
     const sz = size || 44;
     const border = catBorderColor(cat, CAT);
-    const inner = photo && String(photo).startsWith("data:image/")
-      ? `<img src="${photo}" alt="" style="width:100%;height:100%;object-fit:cover;display:block">`
+    const safePhoto = safeImgSrc(photo);
+    const inner = safePhoto
+      ? `<img src="${safePhoto}" alt="" style="width:100%;height:100%;object-fit:cover;display:block">`
       : `<span>${initials(name)}</span>`;
-    const flagSrc = flagCode && FLAG_IMGS && FLAG_IMGS[String(flagCode).toUpperCase()];
+    const cleanFlagCode = String(flagCode || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    const rawFlagSrc = cleanFlagCode && FLAG_IMGS && FLAG_IMGS[cleanFlagCode];
+    const flagSrc = rawFlagSrc && /^data:image\//i.test(String(rawFlagSrc)) ? String(rawFlagSrc).replace(/"/g, "&quot;") : "";
     const flagBadge = flagSrc
-      ? `<img class="portal-av-flag" src="${flagSrc}" alt="" title="${String(flagCode).toUpperCase()}">`
+      ? `<img class="portal-av-flag" src="${flagSrc}" alt="" title="${cleanFlagCode}">`
       : "";
     return `<div class="portal-av-wrap" style="width:${sz}px;height:${sz}px">
       <div class="portal-av" style="width:${sz}px;height:${sz}px;border-color:${border};font-size:${Math.round(sz * 0.34)}px">${inner}</div>
@@ -1078,7 +1086,7 @@
       displayName: `${f.nom || ""} ${f.ape || ""}`.trim() || myProf.displayName || "Voluntario/a",
       cat: String(a.cat || myProf.cat || ""),
       country: String(f.credFlag && f.credFlag !== "NONE" ? f.credFlag : (f.rc || f.nc || myProf.country || "")).toUpperCase(),
-      photo: (typeof f.foto === "string" && f.foto.startsWith("data:image/")) ? f.foto : (myProf.photo || ""),
+      photo: safeImgSrc(f.foto) || safeImgSrc(myProf.photo) || "",
     };
   }
 
@@ -1394,7 +1402,7 @@
         <label class="btn l" style="margin:0;padding:8px 12px;min-height:38px;cursor:pointer">📷 Imagen<input type="file" accept="image/*" style="display:none" onchange="SapevPortal.pickPostImage(this)"></label>
         <button type="button" class="btn v" onclick="SapevPortal.publishPost()" ${ui.busy ? "disabled" : ""}>${ui.busy ? "Publicando..." : "Publicar"}</button>
       </div>
-      ${d.postImg ? `<div style="margin-top:10px;position:relative;display:inline-block"><img src="${d.postImg}" alt="" style="max-height:160px;border-radius:10px;border:1px solid var(--bd)"><button type="button" class="btn r" style="position:absolute;top:6px;right:6px;padding:3px 8px;min-height:26px;font-size:12px" onclick="SapevPortal.clearPostImage()">×</button></div>` : ""}
+      ${safeImgSrc(d.postImg) ? `<div style="margin-top:10px;position:relative;display:inline-block"><img src="${safeImgSrc(d.postImg)}" alt="" style="max-height:160px;border-radius:10px;border:1px solid var(--bd)"><button type="button" class="btn r" style="position:absolute;top:6px;right:6px;padding:3px 8px;min-height:26px;font-size:12px" onclick="SapevPortal.clearPostImage()">×</button></div>` : ""}
     </div>`;
 
     const viewerTz = getViewerTimeZone(ctx);
@@ -1487,7 +1495,7 @@
           </div>
         </div>
         ${p.text ? `<div class="soc-post-text">${esc(p.text).replace(/\n/g, "<br>")}</div>` : ""}
-        ${p.image ? `<div class="soc-post-img"><img src="${p.image}" alt=""></div>` : ""}
+        ${safeImgSrc(p.image) ? `<div class="soc-post-img"><img src="${safeImgSrc(p.image)}" alt=""></div>` : ""}
         ${safeLk ? `<div style="margin-top:8px"><a href="${esc(safeLk)}" target="_blank" rel="noopener noreferrer" class="soc-link-box">🔗 ${esc(safeLk)}</a></div>` : ""}
         ${rxRow}
         ${commentsBox}
@@ -3029,9 +3037,9 @@
       const d = ui.drafts;
       const linkedApp = d.orgAppCode ? (lastCtx.staffApps || []).find((x) => x.code === d.orgAppCode) : null;
       const existing = ui.editOrgId ? (lastCtx.org || []).find((x) => x.id === ui.editOrgId) : null;
-      const photo = !d.orgVacant && linkedApp && typeof linkedApp.f?.foto === "string" && linkedApp.f.foto.startsWith("data:image/")
-        ? linkedApp.f.foto
-        : (existing && existing.photo) || "";
+      const photo = !d.orgVacant && linkedApp && safeImgSrc(linkedApp.f?.foto)
+        ? safeImgSrc(linkedApp.f.foto)
+        : safeImgSrc(existing && existing.photo) || "";
       ui.busy = true;
       ui.notice = "";
       ui.error = "";
@@ -3102,7 +3110,7 @@
             ...base,
             appCode: match ? match.code : "",
             targetUid: match ? (match.ownerUid || "") : "",
-            photo: match && typeof match.f?.foto === "string" && match.f.foto.startsWith("data:image/") ? match.f.foto : "",
+            photo: match && safeImgSrc(match.f?.foto) ? safeImgSrc(match.f.foto) : "",
           });
           added++;
         }
