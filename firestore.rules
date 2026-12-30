@@ -934,7 +934,9 @@ service cloud.firestore {
             incoming().cred == false &&
             incoming().cat == '' &&
             incoming().cup == '' &&
-            incoming().et == ['P', 'P', 'P']
+            incoming().et == ['P', 'P', 'P'] &&
+            ('foto' in incoming().f) &&
+            incoming().f.foto != ''
           ) ||
           isAdmin()
         );

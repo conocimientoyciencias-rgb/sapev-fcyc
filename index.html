@@ -347,7 +347,7 @@ ${geoBlock("n","Lugar de nacimiento")}
 <h3>Identidad y nacimiento</h3><div class="g">${inp("doc",dniLbl()+(f.nc?"":" (según tu país de nacimiento)"))}${inp("fn","Fecha de nacimiento","date")}<div><label for="agev">Edad</label><input id="agev" name="agev" autocomplete="off" disabled value="${age(f.fn)}"></div></div>
 ${geoBlock("r","Residencia actual")}
 <h3>Contacto</h3><div class="g">${inp("mail","Correo electrónico","email")}${inp("mail2","Confirmá tu correo","email")}${inp("wa","WhatsApp con código de país","tel","+54 9 387 ...")}
-<div><label>Fotografía de perfil (para la credencial)</label><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onchange="photo(this)">${safeImgData(f.foto)?`<img src="${safeImgData(f.foto)}" alt="Vista previa de fotografía de perfil" style="width:64px;height:64px;border-radius:50%;margin-top:6px">`:""}<div class="hint">JPG, PNG o WEBP · rostro visible y fondo claro</div></div></div>`;
+<div><label for="fp_foto">Fotografía de perfil (para la credencial) *</label><input id="fp_foto" name="fp_foto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required aria-required="true" onchange="photo(this)">${safeImgData(f.foto)?`<img src="${safeImgData(f.foto)}" alt="Vista previa de fotografía de perfil" style="width:64px;height:64px;border-radius:50%;margin-top:6px">`:""}<div class="hint">Obligatoria · JPG, PNG o WEBP · rostro visible y fondo claro</div></div></div>`;
 if(s==1){const p=PUESTOS[f.pu];return `<h2>Formación y puesto</h2><div class="g">${sel("pu","Puesto al que te postulás",[])}</div>`.replace(/<select id="pu".*?<\/select>/,`<select id="pu" onchange="F().pu=this.value;render(true)"><option value="">Elegir...</option>${Object.entries(PUESTOS).map(([k,v])=>`<option value="${k}"${f.pu==k?" selected":""}>${v.n} (${v.min} a ${v.max} años)</option>`).join("")}</select>`)+
 (f.pu=="ae"?`<div class="g">${inp("carrera","Carrera de nivel superior")}${inp("inst","Institución")}${inp("reg","Materias regulares (mín. 1)","number")}${inp("apr","Materias aprobadas (mín. 1)","number")}</div><p class="hint">Deberás presentar tu estado curricular cada cuatrimestre.</p>`:f.pu=="as"?`<div class="g">${inp("titulo","Título profesional habilitante")}${inp("inst","Institución que lo otorgó")}</div>`:"")+(f.pu=="ae"||f.pu=="as"?`<h3>Preferencias · elegí una o más</h3>${chks("prefs",PREFS)}`:"")}
 if(s==2)return `<h2>Redes y documentos</h2><h3>Redes sociales · al menos una</h3><div class="g">${inp("ig","Instagram","text","@usuario")}${inp("fb","Facebook","text","facebook.com/...")}${inp("li","LinkedIn","text","linkedin.com/in/...")}${inp("ot","Otras redes")}</div><p class="hint">Solo usuario o enlace del perfil: nunca te pediremos contraseñas.</p>
@@ -358,7 +358,7 @@ ${[["c1","He leído y acepto el Reglamento Interno de Personal Voluntario y el A
 function check(s){const f=F(),e=[];
 if(s==0){["nom","ape","nc","n1","doc","fn","rc","mail","wa"].forEach(k=>{if(!f[k])e.push(k)});if(e.length)return"Completá nombres, apellidos, lugar de nacimiento, documento, fecha de nacimiento, país de residencia y contacto.";
 if(f.nc=="AR"&&!/^\d{7,8}$/.test(f.doc.replace(/\D/g,"")))return"El DNI argentino debe tener 7 u 8 dígitos.";if(f.nc=="MX"&&f.doc.trim().length!=18)return"La CURP tiene 18 caracteres.";if(f.doc.trim().length<5)return"Revisá el número de documento.";
-if(G[f.nc]&&!gv(f,f.nc=="AR"?"n3":"n2"))return"Elegí el municipio de nacimiento.";if(f.mail!=f.mail2)return"Los correos no coinciden.";if(!/\S+@\S+\.\S+/.test(f.mail))return"Correo inválido."}
+if(G[f.nc]&&!gv(f,f.nc=="AR"?"n3":"n2"))return"Elegí el municipio de nacimiento.";if(f.mail!=f.mail2)return"Los correos no coinciden.";if(!/\S+@\S+\.\S+/.test(f.mail))return"Correo inválido.";if(!safeImgData(f.foto))return"Subí tu fotografía de perfil (para la credencial). Es obligatoria."}
 if(s==1){const p=PUESTOS[f.pu];if(!p)return"Elegí el puesto.";const a=age(f.fn);if(!(a>=p.min&&a<=p.max))return`Para ${p.n} se requiere tener entre ${p.min} y ${p.max} años (tenés ${a}).`;
 if(f.pu=="ae"&&(!f.carrera||+f.reg<1||+f.apr<1))return"Ayudante de Área Específica: indicá tu carrera y al menos una materia regular y una aprobada.";if(f.pu=="as"&&!f.titulo)return"Indicá tu título profesional habilitante.";if((f.pu=="ae"||f.pu=="as")&&!(f.prefs||[]).length)return"Elegí al menos una preferencia."}
 if(s==2){if(!(f.ig||f.fb||f.li||f.ot))return"Escribí al menos una red social.";if(!f.fdoc)return"Adjuntá el frente de tu documento de identidad."}
@@ -684,7 +684,7 @@ render();
 </script>
 <script>render(true);</script>
 <script src="./sapev-portal.js?v=10"></script>
-<script type="module" src="./sapev-firebase.js?v=19" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=20" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -2273,6 +2273,12 @@ render();
 
     try {
       const f = { ...F() };
+      if (!safeImgData(f.foto)) {
+        applicantErr = "Subí tu fotografía de perfil (para la credencial). Es obligatoria.";
+        V.err = applicantErr;
+        V.step = 0;
+        return;
+      }
       const email = (f.mail || "").trim().toLowerCase();
       if (!applicantUser) {
         const pw = $("apw")?.value || regPw || "";
@@ -2317,7 +2323,7 @@ render();
         applicantMsg = "Tu postulación se guardó en la nube. Podés consultarla desde cualquier dispositivo ingresando con tu correo y contraseña.";
         syncSubscriptions();
       } catch (e) {
-        if (e && (e.code === "sapev/duplicate-account" || e.code === "sapev/duplicate" || e.code === "sapev/closed")) {
+        if (e && (e.code === "sapev/duplicate-account" || e.code === "sapev/duplicate" || e.code === "sapev/closed" || e.code === "sapev/photo-required")) {
           applicantErr = e.message;
         } else {
           applicantErr = "No se pudo enviar tu postulación a la nube. Verificá tu conexión e intentá nuevamente.";

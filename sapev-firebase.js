@@ -1395,6 +1395,11 @@ export const SapevCloud = {
 
     const path = `applications/${appObj.code}`;
     const payload = toAppPayload(appObj, user.uid, user.email.toLowerCase(), true);
+    if (!payload.f.foto) {
+      const photoErr = new Error("Subí tu fotografía de perfil (para la credencial). Es obligatoria.");
+      photoErr.code = "sapev/photo-required";
+      throw photoErr;
+    }
     payload.res = "";
     payload.cred = false;
     payload.cat = "";
