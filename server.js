@@ -19,6 +19,14 @@ app.use((_req, res, next) => {
 
 app.use("/assets", express.static(path.join(__dirname, "public", "assets"), { maxAge: "7d" }));
 
+app.get("/Autorizacion_Ayudante_General.pdf", (req, res) => {
+  res.type("application/pdf").setHeader("Cache-Control", "public, max-age=604800");
+  if (req.query.download === "1") {
+    res.setHeader("Content-Disposition", 'attachment; filename="Autorizacion_Ayudante_General.pdf"');
+  }
+  res.sendFile(path.join(__dirname, "Autorizacion_Ayudante_General.pdf"));
+});
+
 app.get("/firebase-applet-config.json", (_req, res) => {
   res.type("application/json").sendFile(path.join(__dirname, "firebase-applet-config.json"));
 });

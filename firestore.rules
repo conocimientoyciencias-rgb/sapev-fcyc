@@ -157,9 +157,47 @@ service cloud.firestore {
         et[2] in ['SI', 'NO', 'P'];
     }
 
+    function isDateStr(fn) {
+      return fn is string && fn.size() == 10 && fn.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function parse2(s) {
+      return s[0:1] == '0' ? int(s[1:2]) : int(s);
+    }
+
+    function arNow() {
+      return request.time - duration.value(3, 'h');
+    }
+
+    function ageAtLeast(fn, minYears) {
+      return isDateStr(fn) && (
+        (arNow().year() - int(fn[0:4])) > minYears ||
+        (
+          (arNow().year() - int(fn[0:4])) == minYears &&
+          (
+            arNow().month() > parse2(fn[5:7]) ||
+            (arNow().month() == parse2(fn[5:7]) && arNow().day() >= parse2(fn[8:10]))
+          )
+        )
+      );
+    }
+
+    function ageAtMost(fn, maxYears) {
+      return isDateStr(fn) && (
+        (arNow().year() - int(fn[0:4])) < maxYears + 1 ||
+        (
+          (arNow().year() - int(fn[0:4])) == maxYears + 1 &&
+          (
+            arNow().month() < parse2(fn[5:7]) ||
+            (arNow().month() == parse2(fn[5:7]) && arNow().day() < parse2(fn[8:10]))
+          )
+        )
+      );
+    }
+
     function isValidAppForm(f) {
       return f is map &&
-        f.keys().size() <= 60 &&
+        f.keys().size() <= 75 &&
         isStrLen(f.nom, 120) &&
         isStrLen(f.ape, 120) &&
         isStrLen(f.mail, 160) &&
@@ -936,7 +974,30 @@ service cloud.firestore {
             incoming().cup == '' &&
             incoming().et == ['P', 'P', 'P'] &&
             ('foto' in incoming().f) &&
-            incoming().f.foto != ''
+            incoming().f.foto != '' &&
+            (
+              incoming().f.pu != 'ag' || (
+                incoming().f.get('nc', '') == 'AR' &&
+                incoming().f.get('rc', '') == 'AR' &&
+                ageAtLeast(incoming().f.fn, 16) &&
+                ageAtMost(incoming().f.fn, 19) &&
+                isStrLen(incoming().f.get('colegio', ''), 200) && incoming().f.get('colegio', '').size() >= 1 &&
+                (incoming().f.get('orient', '') in ['Bachillerato', 'Escuela Técnica']) &&
+                isStrLen(incoming().f.get('curso', ''), 120) && incoming().f.get('curso', '').size() >= 1 &&
+                (!('faut' in incoming().f.get('files', {})) || (incoming().f.files.faut.type in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'])) &&
+                (
+                  ageAtLeast(incoming().f.fn, 18) || (
+                    isStrLen(incoming().f.get('tut_nom', ''), 200) && incoming().f.get('tut_nom', '').size() >= 1 &&
+                    isStrLen(incoming().f.get('tut_doc', ''), 60) && incoming().f.get('tut_doc', '').size() >= 5 &&
+                    isStrLen(incoming().f.get('tut_tel', ''), 60) && incoming().f.get('tut_tel', '').size() >= 5 &&
+                    ('files' in incoming().f) &&
+                    ('faut' in incoming().f.files) &&
+                    ('ftdoc' in incoming().f.files) &&
+                    (incoming().f.files.faut.type in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'])
+                  )
+                )
+              )
+            )
           ) ||
           isAdmin()
         );
@@ -1118,6 +1179,7 @@ service cloud.firestore {
           isValidId(appId) &&
           isValidId(fileId) &&
           isValidFileMeta(incoming()) &&
+          (fileId != 'file_faut' || incoming().type in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']) &&
           incoming().uploadedByUid == request.auth.uid &&
           incoming().createdAt == request.time &&
           canAccessApp(appId);

@@ -1,4 +1,4 @@
-const CACHE_NAME = "sapev-shell-v14";
+const CACHE_NAME = "sapev-shell-v18";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -33,6 +33,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith("/firebase-applet-config.json")) return;
+  if (url.pathname.toLowerCase().endsWith(".pdf")) return;
 
   const isStaticAsset =
     url.pathname.endsWith("/sapev-geo.js") ||

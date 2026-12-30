@@ -216,10 +216,20 @@ function normalizeDocNumber(val) {
   return String(val || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+function calcAge(d) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d || "").trim());
+  if (!m) return NaN;
+  const by = Number(m[1]), bm = Number(m[2]), bd = Number(m[3]);
+  const n = new Date();
+  let a = n.getFullYear() - by;
+  if (n.getMonth() + 1 < bm || (n.getMonth() + 1 === bm && n.getDate() < bd)) a--;
+  return a;
+}
+
 function sanitizeForm(raw) {
   const f = raw && typeof raw === "object" ? raw : {};
   const out = {};
-  const keys = Object.keys(f).slice(0, 58);
+  const keys = Object.keys(f).slice(0, 72);
   for (const k of keys) {
     const v = f[k];
     if (k === "foto") {
@@ -1400,6 +1410,38 @@ export const SapevCloud = {
       photoErr.code = "sapev/photo-required";
       throw photoErr;
     }
+    if (payload.f.pu === "ag") {
+      const agAge = calcAge(payload.f.fn);
+      const fautMime = String(payload.f.files?.faut?.type || "").toLowerCase().split(";")[0];
+      const agImgMimes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
+      let agMsg = "";
+      if (payload.f.nc !== "AR" || payload.f.rc !== "AR") {
+        agMsg = "Ayudante General está disponible únicamente para personas nacidas y residentes en la República Argentina.";
+      } else if (!Number.isFinite(agAge) || agAge < 16 || agAge > 19) {
+        agMsg = "Para Ayudante General se requiere tener entre 16 y 19 años.";
+      } else if (!String(payload.f.colegio || "").trim()) {
+        agMsg = "Ayudante General: indicá el nombre de tu establecimiento de nivel medio.";
+      } else if (payload.f.orient !== "Bachillerato" && payload.f.orient !== "Escuela Técnica") {
+        agMsg = "Ayudante General: elegí tu modalidad de nivel medio (Bachillerato o Escuela Técnica).";
+      } else if (!String(payload.f.curso || "").trim()) {
+        agMsg = "Ayudante General: indicá el año o curso que estás cursando.";
+      } else if (agAge < 18) {
+        if (!String(payload.f.tut_nom || "").trim() || !/^\d{7,8}$/.test(String(payload.f.tut_doc || "").replace(/\D/g, "")) || !String(payload.f.tut_tel || "").trim()) {
+          agMsg = "Por tener 16 o 17 años, completá los datos del/de la tutor/a legal (nombre, DNI de 7 u 8 dígitos y teléfono).";
+        } else if (!payload.f.files?.faut || !agImgMimes.includes(fautMime)) {
+          agMsg = "Por tener 16 o 17 años, adjuntá la Autorización completada en formato imagen (JPG, PNG, WEBP o GIF).";
+        } else if (!payload.f.files?.ftdoc) {
+          agMsg = "Por tener 16 o 17 años, adjuntá el frente del DNI de tu tutor/a legal.";
+        }
+      } else if (payload.f.files?.faut && !agImgMimes.includes(fautMime)) {
+        agMsg = "La Autorización debe subirse en formato imagen (JPG, PNG, WEBP o GIF).";
+      }
+      if (agMsg) {
+        const agErr = new Error(agMsg);
+        agErr.code = "sapev/ag-invalid";
+        throw agErr;
+      }
+    }
     payload.res = "";
     payload.cred = false;
     payload.cat = "";
@@ -2073,7 +2115,7 @@ export const SapevCloud = {
         if (note && note.t) await this.addInternalNote(a.code, note.t, note.u || "C1-ADMIN");
       }
       if (typeof localFilesReader === "function") {
-        for (const k of ["fdoc", "fdoc2", "fresp", "fcv"]) {
+        for (const k of ["fdoc", "fdoc2", "faut", "ftdoc", "ftdoc2", "fresp", "fcv"]) {
           try {
             const blob = await localFilesReader(`${a.code}|${k}`);
             if (blob) {
