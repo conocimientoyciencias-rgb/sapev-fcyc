@@ -403,7 +403,7 @@ let state = {
   applicantUser: null,
   staffUser: null,
   staffRole: { ...EMPTY_STAFF_ROLE },
-  convocatoria: { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE },
+  convocatoria: { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE, agEnabled: false },
 };
 
 let isStaffSigningIn = false;
@@ -635,11 +635,13 @@ export const SapevCloud = {
             closedMessage: typeof d.closedMessage === "string" && d.closedMessage.trim()
               ? d.closedMessage.trim()
               : DEFAULT_CLOSED_MESSAGE,
+            agEnabled: d.agEnabled === true,
           };
         } else {
           state.convocatoria = {
             applicationsOpen: true,
             closedMessage: DEFAULT_CLOSED_MESSAGE,
+            agEnabled: false,
           };
         }
         if (onUpdate) onUpdate(state.convocatoria);
@@ -650,19 +652,21 @@ export const SapevCloud = {
     );
   },
 
-  async setConvocatoria(applicationsOpen, closedMessageRaw) {
+  async setConvocatoria(applicationsOpen, closedMessageRaw, agEnabledOpt) {
     if (!state.staffRole.isAdmin || !state.staffUser) {
       throw new Error("Solo el Administrador C1 puede abrir o cerrar las postulaciones.");
     }
     const msg = clip(String(closedMessageRaw || DEFAULT_CLOSED_MESSAGE).trim() || DEFAULT_CLOSED_MESSAGE, 1000);
+    const agEnabled = agEnabledOpt === undefined ? state.convocatoria.agEnabled === true : Boolean(agEnabledOpt);
     const path = "config/convocatoria";
     try {
       await setDoc(doc(staffDb, "config", "convocatoria"), {
         applicationsOpen: Boolean(applicationsOpen),
         closedMessage: msg,
+        agEnabled,
         updatedAt: serverTimestamp(),
       });
-      state.convocatoria = { applicationsOpen: Boolean(applicationsOpen), closedMessage: msg };
+      state.convocatoria = { applicationsOpen: Boolean(applicationsOpen), closedMessage: msg, agEnabled };
       return state.convocatoria;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path, staffAuth);
@@ -1415,7 +1419,9 @@ export const SapevCloud = {
       const fautMime = String(payload.f.files?.faut?.type || "").toLowerCase().split(";")[0];
       const agImgMimes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
       let agMsg = "";
-      if (payload.f.nc !== "AR" || payload.f.rc !== "AR") {
+      if (!state.convocatoria || state.convocatoria.agEnabled !== true) {
+        agMsg = "Por el momento las postulaciones para Ayudante General se encuentran deshabilitadas.";
+      } else if (payload.f.nc !== "AR" || payload.f.rc !== "AR") {
         agMsg = "Ayudante General está disponible únicamente para personas nacidas y residentes en la República Argentina.";
       } else if (!Number.isFinite(agAge) || agAge < 16 || agAge > 19) {
         agMsg = "Para Ayudante General se requiere tener entre 16 y 19 años.";
@@ -1479,8 +1485,13 @@ export const SapevCloud = {
             closedErr.code = "sapev/closed";
             throw closedErr;
           }
+          if (payload.f.pu === "ag" && (!convSnap.exists() || convSnap.data()?.agEnabled !== true)) {
+            const agErr = new Error("Por el momento las postulaciones para Ayudante General se encuentran deshabilitadas.");
+            agErr.code = "sapev/ag-invalid";
+            throw agErr;
+          }
         } catch (convErr) {
-          if (convErr && convErr.code === "sapev/closed") throw convErr;
+          if (convErr && (convErr.code === "sapev/closed" || convErr.code === "sapev/ag-invalid")) throw convErr;
         }
         const ownCode = await this.findOwnApplicationCode();
         const dupErr = new Error(
