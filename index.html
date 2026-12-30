@@ -732,7 +732,7 @@ render();
 <script>
 (()=>{
   const renderOrig = render;
-  const localAppsSnapshot = (() => {
+  let localAppsSnapshot = (() => {
     try {
       const raw = JSON.parse(localStorage.getItem("sapev") || "null");
       return raw && Array.isArray(raw.apps) ? raw.apps.filter(x => x && /^SAPEV-[0-9]{4,10}$/.test(x.code || "")) : [];
@@ -846,6 +846,7 @@ render();
   let fullEditCode = "";
   let wipeVerified = false;
   let localWiped = false;
+  let localDelConfirmCode = "";
   let convocatoria = { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MSG, agEnabled: false };
   let convLoaded = false;
   let convMsgDraft = "";
@@ -1337,14 +1338,43 @@ render();
       ${applicantErr ? `<div class="err">${esc(applicantErr)}</div>` : ""}
     </div>`;
 
+  const normLocalDoc = (v) => String(v || "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+  const normLocalMail = (v) => String(v || "").trim().toLowerCase();
+  const findCloudDupForLocal = (la) => {
+    const ld = normLocalDoc(la && la.f && la.f.doc);
+    const lm = normLocalMail(la && la.f && la.f.mail);
+    return staffApps.find((ra) => {
+      const rd = normLocalDoc(ra && ra.f && ra.f.doc);
+      const rm = normLocalMail(ra && ra.f && ra.f.mail);
+      return (ld.length >= 5 && rd === ld) || (lm && rm === lm);
+    }) || null;
+  };
+
   const legacyImportCard = () => {
     if (!staffRole.isAdmin || localWiped) return "";
     const missing = localAppsSnapshot.filter(la => !staffApps.some(ra => ra.code === la.code));
     if (!missing.length) return "";
+    const rows = missing.map((la) => {
+      const dup = findCloudDupForLocal(la);
+      const fullName = [la.f && la.f.nom, la.f && la.f.ape].filter(Boolean).join(" ").trim();
+      const docVal = la.f && la.f.doc ? String(la.f.doc).trim() : "";
+      const mailVal = la.f && la.f.mail ? String(la.f.mail).trim() : "";
+      const meta = [fullName, docVal ? "Doc: " + docVal : "", mailVal].filter(Boolean).join(" · ");
+      const confirmBtns = localDelConfirmCode === la.code
+        ? `<button class="btn r" style="padding:5px 10px;font-size:13px" data-code="${esc(la.code)}" onclick="confirmDeleteLocalApp(this.dataset.code)" ${cloudBusy ? "disabled" : ""}>Confirmar eliminación</button> <button class="btn l" style="padding:5px 10px;font-size:13px" onclick="cancelDeleteLocalApp()" ${cloudBusy ? "disabled" : ""}>Cancelar</button>`
+        : `<button class="btn r" style="padding:5px 10px;font-size:13px" data-code="${esc(la.code)}" onclick="askDeleteLocalApp(this.dataset.code)" ${cloudBusy ? "disabled" : ""}>Eliminar de este navegador</button>`;
+      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--bd)">
+        <div><b>${esc(la.code)}</b>${dup ? ` <span class="pill" style="background:#fde8e8;color:#9b1c1c">Posible duplicado de ${esc(dup.code)}</span>` : ""}${meta ? `<br><span class="hint">${esc(meta)}</span>` : ""}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${confirmBtns}</div>
+      </div>`;
+    }).join("");
     return `<div class="card">
       <h3 style="margin-top:0">Postulaciones locales detectadas en este dispositivo</h3>
-      <p class="hint">Se encontraron <b>${missing.length}</b> postulación(es) guardadas solo en este navegador (${missing.map(x => esc(x.code)).join(", ")}). Subilas a la nube para verlas en todos los dispositivos.</p>
-      <div class="row"><button class="btn v" onclick="cloudImportLegacy()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Subiendo..." : "Subir postulaciones locales a la nube"}</button></div>
+      <p class="hint">Se encontraron <b>${missing.length}</b> postulación(es) guardadas solo en este navegador (${missing.map(x => esc(x.code)).join(", ")}). Si es un duplicado o dato fantasma, podés eliminarla de este navegador sin afectar la nube.</p>
+      ${rows}
+      <div class="row" style="justify-content:flex-start;margin-top:10px">
+        <button class="btn v" onclick="cloudImportLegacy()" ${cloudBusy ? "disabled" : ""}>${cloudBusy ? "Subiendo..." : "Subir postulaciones locales a la nube"}</button>
+      </div>
     </div>`;
   };
 
@@ -1781,6 +1811,42 @@ render();
   window.cloudSignOut = async () => {
     if (V.tab === "rh") return window.cloudSignOutStaff();
     return window.cloudSignOutApplicant();
+  };
+
+  window.askDeleteLocalApp = (code) => { localDelConfirmCode = String(code || ""); render(true); };
+  window.cancelDeleteLocalApp = () => { localDelConfirmCode = ""; render(true); };
+  window.confirmDeleteLocalApp = async (codeRaw) => {
+    if (!staffRole.isAdmin) return;
+    const code = String(codeRaw || "").trim();
+    if (!code) return;
+    cloudBusy = true;
+    staffErr = "";
+    staffMsg = "";
+    render(true);
+    try {
+      ["fdoc", "fdoc2", "faut", "ftdoc", "ftdoc2", "fresp", "fcv"].forEach(k => { try { fdel(code + "|" + k); } catch (_e) {} });
+      localAppsSnapshot = localAppsSnapshot.filter(x => x && x.code !== code);
+      try {
+        const raw = JSON.parse(localStorage.getItem("sapev") || "null");
+        if (raw && Array.isArray(raw.apps)) {
+          raw.apps = raw.apps.filter(x => x && x.code !== code);
+          if (raw.apps.length) localStorage.setItem("sapev", JSON.stringify(raw));
+          else localStorage.removeItem("sapev");
+        } else {
+          localStorage.removeItem("sapev");
+        }
+      } catch (_e) {
+        try { localStorage.removeItem("sapev"); } catch (_e2) {}
+      }
+      localDelConfirmCode = "";
+      if (!localAppsSnapshot.length) localWiped = true;
+      staffMsg = `Postulación local ${code} eliminada de este navegador. No se modificó ningún registro en la nube.`;
+    } catch (_e) {
+      staffErr = `No se pudo eliminar la postulación local ${code} de este navegador.`;
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
   };
 
   window.cloudImportLegacy = async () => {
