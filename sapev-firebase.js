@@ -4,6 +4,8 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  reauthenticateWithCredential,
+  EmailAuthProvider,
   sendPasswordResetEmail,
   signOut as fbSignOut,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js";
@@ -32,7 +34,6 @@ import {
   ReCaptchaEnterpriseProvider,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-app-check.js";
 
-const ADMIN_KEY_HASH = "c942d5f599addda517c2e976da30642aeb36e92b86b732d389f0c1e9ac8b3f08";
 const ADMIN_AUTH_EMAIL = "c1-admin@sapev-fcyc.firebaseapp.com";
 const STAFF_APP_NAME = "sapev-rh";
 const RESET_CONTACT_EMAIL = "mesadeentrada.fcyc@gmail.com";
@@ -150,13 +151,28 @@ async function sha256Hex(value) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function normalizeStaffCup(raw) {
+  let s = String(raw || "").trim().toLowerCase();
+  s = s.replace(/^c\.?\s*u\.?\s*p\.?\s*(?:n[°º]?\s*)?[-:\s]*/i, "");
+  s = s.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return s.slice(0, 48);
+}
+
+function staffAuthEmailFromCup(normCup) {
+  return `cup-${normCup}@sapev-fcyc.firebaseapp.com`;
+}
+
 function staffAuthEmailFromHash(keyHash) {
   return `staff-${keyHash.slice(0, 20)}@sapev-fcyc.firebaseapp.com`;
 }
 
 function isInternalAuthEmail(email) {
   const e = String(email || "").trim().toLowerCase();
-  return e === ADMIN_AUTH_EMAIL || /^staff-[a-f0-9]{20}@sapev-fcyc\.firebaseapp\.com$/.test(e);
+  return (
+    e === ADMIN_AUTH_EMAIL ||
+    /^cup-[a-z0-9-]{1,48}@sapev-fcyc\.firebaseapp\.com$/.test(e) ||
+    /^staff-[a-f0-9]{20}@sapev-fcyc\.firebaseapp\.com$/.test(e)
+  );
 }
 
 function friendlyAuthError(err) {
@@ -189,10 +205,16 @@ function friendlyAuthError(err) {
 }
 
 function makeId(prefix = "id") {
-  const rand =
-    typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
-      : Math.random().toString(36).slice(2, 12);
+  let rand = "";
+  if (typeof crypto !== "undefined" && crypto.randomUUID) {
+    rand = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  } else if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const buf = new Uint8Array(6);
+    crypto.getRandomValues(buf);
+    rand = Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+  } else {
+    rand = Date.now().toString(36);
+  }
   return `${prefix}_${Date.now()}_${rand}`;
 }
 
@@ -546,6 +568,7 @@ async function resolveStaffRole(user) {
           isStaff: true,
           inactiveStaff: false,
           staffCup: d.cup || "RR. HH.",
+          staffUsername: d.username || "",
           email: emailLower,
           uid: user.uid,
           isInternal: true,
@@ -556,6 +579,7 @@ async function resolveStaffRole(user) {
         isStaff: false,
         inactiveStaff: true,
         staffCup: d.cup || "",
+        staffUsername: d.username || "",
         email: emailLower,
         uid: user.uid,
         isInternal: true,
@@ -585,32 +609,6 @@ function markAuthPartReady(part) {
     resolveReady(state);
   }
   notifyAuth();
-}
-
-async function ensureAdminBootstrap(user) {
-  const admRef = doc(staffDb, "admins", user.uid);
-  const admSnap = await getDoc(admRef).catch(() => null);
-  if (admSnap && admSnap.exists()) return true;
-
-  const lockRef = doc(staffDb, "config", "admin_lock");
-  const lockSnap = await getDoc(lockRef).catch(() => null);
-  if (lockSnap && lockSnap.exists()) {
-    return lockSnap.data()?.ownerUid === user.uid;
-  }
-
-  const batch = writeBatch(staffDb);
-  batch.set(lockRef, {
-    ownerUid: user.uid,
-    createdAt: serverTimestamp(),
-  });
-  batch.set(admRef, {
-    uid: user.uid,
-    email: ADMIN_AUTH_EMAIL,
-    label: "C1-ADMIN",
-    createdAt: serverTimestamp(),
-  });
-  await batch.commit();
-  return true;
 }
 
 window.__sapevStage = "waiting-auth";
@@ -698,11 +696,27 @@ export const SapevCloud = {
   },
   defaultClosedMessage: DEFAULT_CLOSED_MESSAGE,
   resetContactEmail: RESET_CONTACT_EMAIL,
-  async verifyAdminKey(raw) {
-    const h = await sha256Hex(String(raw || "").trim());
-    return h === ADMIN_KEY_HASH;
+  async reauthenticateAdmin(claveRaw) {
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isAdmin) {
+      throw new Error("Solo el Administrador C1 puede autorizar esta acción.");
+    }
+    const clave = String(claveRaw || "").trim();
+    if (!clave) throw new Error("Ingresá la clave de Administrador C1.");
+    const cred = EmailAuthProvider.credential(user.email || ADMIN_AUTH_EMAIL, clave);
+    try {
+      await reauthenticateWithCredential(user, cred);
+      return true;
+    } catch (err) {
+      const code = err && err.code ? err.code : "";
+      if (code === "auth/wrong-password" || code === "auth/invalid-credential" || code === "auth/user-mismatch") {
+        throw new Error("Clave de Administrador C1 incorrecta.");
+      }
+      throw new Error(friendlyAuthError(err));
+    }
   },
   validateFileMagicBytes,
+  normalizeStaffCup,
   friendlyAuthError,
   sha256Hex,
 
@@ -774,54 +788,36 @@ export const SapevCloud = {
   async signInWithClave(claveRaw) {
     const clave = String(claveRaw || "").trim();
     if (!clave) throw new Error("Ingresá tu clave de acceso.");
-    const keyHash = await sha256Hex(clave);
     isStaffSigningIn = true;
 
     try {
-      if (keyHash === ADMIN_KEY_HASH) {
-        let user = null;
-        try {
-          const res = await signInWithEmailAndPassword(staffAuth, ADMIN_AUTH_EMAIL, clave);
-          user = res.user;
-        } catch (err) {
-          const code = err && err.code ? err.code : "";
-          if (code === "auth/operation-not-allowed") {
-            throw new Error(friendlyAuthError(err));
-          }
-          if (code === "auth/user-not-found" || code === "auth/invalid-credential") {
-            try {
-              const res = await createUserWithEmailAndPassword(staffAuth, ADMIN_AUTH_EMAIL, clave);
-              user = res.user;
-            } catch (createErr) {
-              if (createErr && createErr.code === "auth/email-already-in-use") {
-                throw new Error("No se pudo validar la clave de Administrador C1.");
-              }
-              throw new Error(friendlyAuthError(createErr));
-            }
-          } else {
-            throw new Error(friendlyAuthError(err));
-          }
-        }
-
-        try {
-          const ok = await ensureAdminBootstrap(user);
-          if (!ok) {
-            await fbSignOut(staffAuth);
-            throw new Error("El rol de Administrador C1 ya está vinculado a otra cuenta.");
-          }
-        } catch (bootErr) {
+      // Validacion exclusiva en servidor (Firebase Authentication); sin hash ni auto-creacion de admin en cliente.
+      try {
+        const res = await signInWithEmailAndPassword(staffAuth, ADMIN_AUTH_EMAIL, clave);
+        const role = await resolveStaffRole(res.user);
+        if (!role.isAdmin) {
           await fbSignOut(staffAuth);
-          throw bootErr instanceof Error ? bootErr : new Error("No se pudo inicializar el acceso de Administrador C1.");
+          throw new Error("Esta cuenta no tiene el rol de Administrador C1 habilitado en el servidor.");
         }
-
-        state.staffUser = user;
-        state.staffRole = await resolveStaffRole(user);
+        state.staffUser = res.user;
+        state.staffRole = role;
         state.staffReady = true;
         state.authReady = state.applicantReady && state.staffReady;
         notifyAuth();
         return state;
+      } catch (err) {
+        const code = err && err.code ? err.code : "";
+        if (code === "auth/operation-not-allowed" || code === "auth/too-many-requests" || code === "auth/network-request-failed" || code === "auth/unauthorized-domain") {
+          throw new Error(friendlyAuthError(err));
+        }
+        if (code && code !== "auth/invalid-credential" && code !== "auth/user-not-found" && code !== "auth/wrong-password") {
+          throw new Error(friendlyAuthError(err));
+        }
+        if (!code) throw err;
       }
 
+      // Compatibilidad con claves legadas de RR. HH. (solo cuentas ya creadas por C1-ADMIN).
+      const keyHash = await sha256Hex(clave);
       const staffEmail = staffAuthEmailFromHash(keyHash);
       let res;
       try {
@@ -841,6 +837,47 @@ export const SapevCloud = {
       if (!role.isStaff) {
         await fbSignOut(staffAuth);
         throw new Error(role.inactiveStaff ? "Tu clave de acceso fue dada de baja por el Administrador C1." : "Clave incorrecta o dada de baja.");
+      }
+
+      state.staffUser = res.user;
+      state.staffRole = role;
+      state.staffReady = true;
+      state.authReady = state.applicantReady && state.staffReady;
+      notifyAuth();
+      return state;
+    } finally {
+      isStaffSigningIn = false;
+    }
+  },
+
+  // ---- Sesion exclusiva de Miembros de RR. HH. (usuario C.U.P. + clave asignada por C1-ADMIN) ----
+  async signInStaffWithCup(cupRaw, claveRaw) {
+    const normCup = normalizeStaffCup(cupRaw);
+    const clave = String(claveRaw || "").trim();
+    if (!normCup) throw new Error("Ingresá tu usuario (C.U.P.).");
+    if (!clave) throw new Error("Ingresá la clave asignada por el Administrador C1.");
+    const staffEmail = staffAuthEmailFromCup(normCup);
+    isStaffSigningIn = true;
+
+    try {
+      let res;
+      try {
+        res = await signInWithEmailAndPassword(staffAuth, staffEmail, clave);
+      } catch (err) {
+        const code = err && err.code ? err.code : "";
+        if (code === "auth/operation-not-allowed") {
+          throw new Error(friendlyAuthError(err));
+        }
+        if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password") {
+          throw new Error("C.U.P. o clave incorrectos, o cuenta dada de baja.");
+        }
+        throw new Error(friendlyAuthError(err));
+      }
+
+      const role = await resolveStaffRole(res.user);
+      if (!role.isStaff || role.isAdmin) {
+        await fbSignOut(staffAuth);
+        throw new Error(role.inactiveStaff ? "Tu acceso de RR. HH. fue dado de baja por el Administrador C1." : "C.U.P. o clave incorrectos, o cuenta dada de baja.");
       }
 
       state.staffUser = res.user;
@@ -1154,6 +1191,7 @@ export const SapevCloud = {
     } catch (_e) {}
     try {
       if (typeof indexedDB !== "undefined") {
+        indexedDB.deleteDatabase("sapev-files");
         indexedDB.deleteDatabase("sapev_files");
       }
     } catch (_e) {}
@@ -2074,9 +2112,6 @@ export const SapevCloud = {
     if (label.length < 2) throw new Error("Indicá el nombre o etiqueta del miembro de RR. HH.");
 
     const keyHash = await sha256Hex(clave);
-    if (keyHash === ADMIN_KEY_HASH) {
-      throw new Error("No podés reutilizar la clave del Administrador C1.");
-    }
     const authEmail = staffAuthEmailFromHash(keyHash);
 
     const secApp = initializeApp(cfg, `staffCreator_${Date.now()}`);
@@ -2101,6 +2136,57 @@ export const SapevCloud = {
         uid: newUid,
         authEmail,
         keyHash,
+        cup: clip(label, 200),
+        code: clip(code || "", 40),
+        active: true,
+        addedByUid: user.uid,
+        addedByCup: clip(addedByCup || "C1-ADMIN", 200),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path, staffAuth);
+    }
+    return newUid;
+  },
+
+  async createStaffMemberByCup(cupUsernameRaw, claveRaw, labelRaw, code, addedByCup) {
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isAdmin) throw new Error("Solo el Administrador C1 puede otorgar accesos de RR. HH.");
+    const normCup = normalizeStaffCup(cupUsernameRaw);
+    const displayCup = clip(String(cupUsernameRaw || "").trim(), 60);
+    const clave = String(claveRaw || "").trim();
+    const label = String(labelRaw || "").trim() || (displayCup ? `C.U.P. ${displayCup}` : "");
+    if (!normCup) throw new Error("Indicá el C.U.P. que usará el miembro como nombre de usuario.");
+    if (clave.length < 8) throw new Error("La clave de acceso debe tener al menos 8 caracteres.");
+    if (label.length < 2) throw new Error("Indicá el nombre o etiqueta del miembro de RR. HH.");
+
+    const authEmail = staffAuthEmailFromCup(normCup);
+    const secApp = initializeApp(cfg, `staffCreator_${Date.now()}`);
+    const secAuth = getAuth(secApp);
+    let newUid = "";
+    try {
+      const cred = await createUserWithEmailAndPassword(secAuth, authEmail, clave);
+      newUid = cred.user.uid;
+    } catch (err) {
+      if (err && err.code === "auth/email-already-in-use") {
+        throw new Error("Ya existe un miembro de RR. HH. con ese C.U.P. Elegí otro usuario o dá de baja el anterior.");
+      }
+      throw new Error(friendlyAuthError(err));
+    } finally {
+      await fbSignOut(secAuth).catch(() => {});
+      await deleteApp(secApp).catch(() => {});
+    }
+
+    // Nunca guardar la clave ni su hash en Firestore; keyHash solo guarda una huella no reversible del usuario.
+    const accountFingerprint = await sha256Hex(`cup-auth:${normCup}:${newUid}`);
+    const path = `staff_uids/${newUid}`;
+    try {
+      await setDoc(doc(staffDb, "staff_uids", newUid), {
+        uid: newUid,
+        username: displayCup || normCup.toUpperCase(),
+        authEmail,
+        keyHash: accountFingerprint,
         cup: clip(label, 200),
         code: clip(code || "", 40),
         active: true,
