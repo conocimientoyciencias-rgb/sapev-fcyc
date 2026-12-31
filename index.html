@@ -137,6 +137,31 @@ footer a:hover{text-decoration:underline}
 .verify-status{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;font-weight:800;font-size:15px;margin:10px 0 16px}
 .verify-status.active{background:var(--ok-bg);color:var(--ok-tx);border:1px solid var(--ok-bd)}
 .verify-status.revoked,.verify-status.missing{background:var(--err-bg);color:var(--err-tx);border:1px solid var(--err-bd)}
+.cd-banner{position:relative;border:1px solid var(--cel-b);background:linear-gradient(135deg,var(--cel-l) 0%,var(--card) 55%,var(--sal-l) 100%);border-radius:16px;padding:16px 18px;margin:12px 0;box-shadow:var(--sh-sm)}
+.cd-banner.cd-open{border-color:var(--sal-b);background:linear-gradient(135deg,var(--sal-l) 0%,var(--card) 60%,var(--cel-l) 100%)}
+.cd-banner.cd-soon{border-color:#f5c878;background:linear-gradient(135deg,#fff8e8 0%,var(--card) 65%,#fff1d6 100%)}
+.cd-banner.cd-end{border-color:var(--err-bd);background:linear-gradient(135deg,var(--err-bg) 0%,var(--card) 70%)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .cd-banner.cd-soon{border-color:#7c5a18;background:linear-gradient(135deg,#2d220d 0%,var(--card) 70%,#241b0b 100%)}}
+.cd-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.cd-title{font-weight:800;font-size:14.5px;color:var(--teal);display:flex;align-items:center;gap:6px}
+.cd-banner.cd-soon .cd-title{color:#92400e}
+.cd-banner.cd-end .cd-title{color:var(--err-tx)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .cd-banner.cd-soon .cd-title{color:#fcd34d}}
+.cd-badge{display:inline-flex;align-items:center;padding:2px 9px;border-radius:6px;font-size:11.5px;font-weight:700;background:var(--card);color:var(--teal);border:1px solid var(--bd)}
+.cd-banner.cd-open .cd-badge{background:var(--ok-bg);color:var(--ok-tx);border-color:var(--ok-bd)}
+.cd-banner.cd-soon .cd-badge{background:#fef3c7;color:#92400e;border-color:#f5c878}
+.cd-banner.cd-end .cd-badge{background:var(--err-bg);color:var(--err-tx);border-color:var(--err-bd)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .cd-banner.cd-soon .cd-badge{background:#3b2a0c;color:#fcd34d;border-color:#7c5a18}}
+.cd-msg{margin:4px 0 10px;font-size:14.5px;font-weight:600;color:var(--tx);line-height:1.45;white-space:pre-line}
+.cd-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-width:440px;margin:8px 0 6px}
+.cd-box{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:9px 6px;text-align:center;box-shadow:var(--sh-sm)}
+.cd-num{display:block;font-size:24px;font-weight:800;line-height:1.1;color:var(--teal);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.cd-banner.cd-soon .cd-num{color:#b45309}
+.cd-banner.cd-open .cd-num{color:var(--vd)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .cd-banner.cd-soon .cd-num{color:#fbbf24}}
+.cd-lbl{display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mu);margin-top:3px}
+.cd-meta{margin:6px 0 0;font-size:12px;color:var(--mu)}
+@media(max-width:420px){.cd-num{font-size:20px}.cd-grid{gap:6px}.cd-box{padding:8px 4px}}
 .ch{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:6px}.ch label{display:inline-flex;align-items:center;gap:6px;margin:0;color:var(--tx);font-weight:500;cursor:pointer}.ch input{width:auto}
 .pwa-install-btn{margin-left:auto;display:inline-flex;align-items:center;gap:7px;background:var(--sal-l);color:var(--vd);border:1px solid var(--sal-b);border-radius:10px;padding:8px 13px;min-height:38px;font:700 13px/1.1 "Plus Jakarta Sans",system-ui,sans-serif;cursor:pointer;white-space:nowrap;transition:background-color .16s var(--ease),border-color .16s var(--ease),transform .14s var(--ease)}
 .pwa-install-btn:hover{background:var(--vd);color:#fff;border-color:var(--vd);transform:translateY(-1px)}
@@ -730,7 +755,7 @@ render();
 </script>
 <script>render(true);</script>
 <script src="./sapev-portal.js?v=10"></script>
-<script type="module" src="./sapev-firebase.js?v=32" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=33" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -865,13 +890,17 @@ render();
     endTime: "",
     startAtMs: 0,
     endAtMs: 0,
+    countdownMessage: "",
   };
   let convLoaded = false;
   let convMsgDraft = "";
   let convMsgDirty = false;
+  let convCdMsgDraft = "";
+  let convCdMsgDirty = false;
   let convSchedDirty = false;
   let convSchedDraft = { startDate: "", startTime: "", endDate: "", endTime: "" };
   let lastConvTickState = "";
+  let cdTickTimer = null;
 
   const EMOJIS = ["😊","👍","👏","🎉","❤️","🙌","💡","🔬","📚","🌱","✨","🤝","🔥","✅","📌","💬","🚀","⭐","😄","🙏"];
   const fmtTime = (d) => new Date(d).toLocaleString("es-AR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -2019,6 +2048,10 @@ render();
       showToast("Tu sesión de RR. HH. se cerrará en 2 minutos por inactividad.", "err");
     }
   }, 15000);
+  if (cdTickTimer) clearInterval(cdTickTimer);
+  cdTickTimer = setInterval(() => {
+    if (typeof updateCountdownNodes === "function") updateCountdownNodes();
+  }, 1000);
 
   window.cloudSignOut = async () => {
     if (V.tab === "rh") return window.cloudSignOutStaff();
@@ -3427,6 +3460,7 @@ render();
     const endDate = ($("conv_end_date")?.value || (convSchedDirty ? convSchedDraft.endDate : convocatoria.endDate) || "").trim();
     const endTime = ($("conv_end_time")?.value || (convSchedDirty ? convSchedDraft.endTime : convocatoria.endTime) || "").trim();
     const msg = (convMsgDirty ? convMsgDraft : ($("conv_msg")?.value || convocatoria.closedMessage || DEFAULT_CLOSED_MSG)).trim() || DEFAULT_CLOSED_MSG;
+    const cdMsg = (convCdMsgDirty ? convCdMsgDraft : ($("conv_cd_msg")?.value ?? convocatoria.countdownMessage ?? "")).trim().slice(0, 500);
     cloudBusy = true;
     staffErr = "";
     staffMsg = "";
@@ -3437,10 +3471,13 @@ render();
         msg,
         convocatoria.agEnabled === true,
         Number(convocatoria.docRetentionDays ?? 0),
-        { startDate, startTime, endDate, endTime }
+        { startDate, startTime, endDate, endTime },
+        cdMsg
       );
       convocatoria = saved;
       convSchedDirty = false;
+      convCdMsgDirty = false;
+      convCdMsgDraft = saved.countdownMessage || "";
       convSchedDraft = {
         startDate: saved.startDate || "",
         startTime: saved.startTime || "",
@@ -3490,6 +3527,171 @@ render();
     }
   };
 
+  const splitCountdownParts = (targetMs, nowMs = Date.now()) => {
+    const diff = Math.max(0, Number(targetMs || 0) - nowMs);
+    const totalSec = Math.floor(diff / 1000);
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return { diff, d, h, m, s };
+  };
+
+  const pad2 = (n) => String(Math.max(0, Number(n) || 0)).padStart(2, "0");
+
+  const getCountdownMeta = (conv, nowMs = Date.now()) => {
+    if (!conv) return null;
+    const st = getConvStatusUi(conv, nowMs);
+    const customMsg = String(conv.countdownMessage || "").trim();
+    if (st.code === "before_start" && st.startAtMs > 0) {
+      return {
+        mode: "soon",
+        targetMs: st.startAtMs,
+        title: "La convocatoria abre en",
+        badge: "Próximamente",
+        sub: `Apertura programada: ${fmtConvAr(st.startAtMs)} (hora Argentina, UTC-3)`,
+        customMsg,
+        hasClock: true,
+      };
+    }
+    if (st.code === "open" && st.endAtMs > 0) {
+      const leftMs = st.endAtMs - nowMs;
+      const urgent = leftMs <= 86400000;
+      return {
+        mode: urgent ? "soon" : "open",
+        targetMs: st.endAtMs,
+        title: "La convocatoria cierra en",
+        badge: urgent ? "Últimas horas" : "Abierta",
+        sub: `Cierre programado: ${fmtConvAr(st.endAtMs)} (hora Argentina, UTC-3)`,
+        customMsg,
+        hasClock: true,
+      };
+    }
+    if (st.code === "after_end") {
+      return {
+        mode: "end",
+        targetMs: 0,
+        title: "La convocatoria finalizó",
+        badge: "Finalizada",
+        sub: `Cerró el ${fmtConvAr(st.endAtMs)} (hora Argentina, UTC-3)`,
+        customMsg,
+        hasClock: false,
+      };
+    }
+    if (customMsg) {
+      return {
+        mode: st.open ? "open" : "end",
+        targetMs: 0,
+        title: st.open ? "Convocatoria abierta" : "Convocatoria cerrada",
+        badge: st.open ? "Activa" : "Cerrada",
+        sub: "",
+        customMsg,
+        hasClock: false,
+      };
+    }
+    return null;
+  };
+
+  const renderCountdownBanner = (scope = "form") => {
+    const nowMs = Date.now();
+    const meta = getCountdownMeta(convocatoria, nowMs);
+    if (!meta) return "";
+    const p = meta.hasClock ? splitCountdownParts(meta.targetMs, nowMs) : null;
+    const roleHint = scope === "rh" ? (meta.hasClock ? "Cuenta regresiva activa (también visible en «Postularme»)" : "Aviso personalizado visible para C1, RR. HH. y en «Postularme»") : "";
+    const subParts = [meta.sub, roleHint].filter(Boolean).join(" · ");
+    return `<div class="cd-banner cd-${meta.mode}" role="status" aria-live="off"${meta.hasClock ? ` data-cd-target="${meta.targetMs}"` : ""}>
+      <div class="cd-head">
+        <span class="cd-title">◷ ${esc(meta.title)}</span>
+        <span class="cd-badge" data-cd-badge>${esc(meta.badge)}</span>
+      </div>
+      ${meta.customMsg ? `<p class="cd-msg">${esc(meta.customMsg)}</p>` : ""}
+      ${p ? `<div class="cd-grid" aria-label="${esc(meta.title)}">
+        <div class="cd-box"><span class="cd-num" data-cd-d>${pad2(p.d)}</span><span class="cd-lbl">Días</span></div>
+        <div class="cd-box"><span class="cd-num" data-cd-h>${pad2(p.h)}</span><span class="cd-lbl">Horas</span></div>
+        <div class="cd-box"><span class="cd-num" data-cd-m>${pad2(p.m)}</span><span class="cd-lbl">Min</span></div>
+        <div class="cd-box"><span class="cd-num" data-cd-s>${pad2(p.s)}</span><span class="cd-lbl">Seg</span></div>
+      </div>` : ""}
+      ${subParts ? `<p class="cd-meta">${esc(subParts)}</p>` : ""}
+    </div>`;
+  };
+
+  const updateCountdownNodes = () => {
+    const nodes = document.querySelectorAll("[data-cd-target]");
+    if (!nodes.length) return;
+    const nowMs = Date.now();
+    let shouldRefresh = false;
+    nodes.forEach((el) => {
+      const targetMs = Number(el.getAttribute("data-cd-target") || 0);
+      if (!targetMs) return;
+      const p = splitCountdownParts(targetMs, nowMs);
+      const dEl = el.querySelector("[data-cd-d]");
+      const hEl = el.querySelector("[data-cd-h]");
+      const mEl = el.querySelector("[data-cd-m]");
+      const sEl = el.querySelector("[data-cd-s]");
+      if (dEl) dEl.textContent = pad2(p.d);
+      if (hEl) hEl.textContent = pad2(p.h);
+      if (mEl) mEl.textContent = pad2(p.m);
+      if (sEl) sEl.textContent = pad2(p.s);
+      if (p.diff <= 0) {
+        shouldRefresh = true;
+      } else if (p.diff <= 86400000 && el.classList.contains("cd-open")) {
+        el.classList.remove("cd-open");
+        el.classList.add("cd-soon");
+        const bEl = el.querySelector("[data-cd-badge]");
+        if (bEl) bEl.textContent = "Últimas horas";
+      }
+    });
+    if (shouldRefresh && !isTyping()) {
+      lastConvTickState = getConvStatusUi(convocatoria, nowMs).code;
+      render(true);
+    }
+  };
+
+  window.__setConvCdMsg = (v) => {
+    convCdMsgDraft = String(v || "").slice(0, 500);
+    convCdMsgDirty = true;
+  };
+
+  window.saveCountdownMessage = async () => {
+    if (!cloud || !staffRole.isAdmin) return;
+    const msg = (convMsgDirty ? convMsgDraft : ($("conv_msg")?.value || convocatoria.closedMessage || DEFAULT_CLOSED_MSG)).trim() || DEFAULT_CLOSED_MSG;
+    const cdMsg = ($("conv_cd_msg")?.value ?? convCdMsgDraft ?? "").trim().slice(0, 500);
+    cloudBusy = true;
+    staffErr = "";
+    staffMsg = "";
+    render(true);
+    try {
+      const saved = await cloud.setConvocatoria(
+        convocatoria.applicationsOpen !== false,
+        msg,
+        convocatoria.agEnabled === true,
+        Number(convocatoria.docRetentionDays ?? 0),
+        undefined,
+        cdMsg
+      );
+      convocatoria = saved;
+      convCdMsgDirty = false;
+      convCdMsgDraft = saved.countdownMessage || "";
+      await cloud.addAuditLog(V.who.cup, "-", cdMsg ? "Actualizó el mensaje de la cuenta regresiva" : "Quitó el mensaje de la cuenta regresiva");
+      staffMsg = cdMsg
+        ? "Mensaje de cuenta regresiva guardado y visible para C1, RR. HH. y en «Postularme»."
+        : "Mensaje de cuenta regresiva eliminado.";
+    } catch (e) {
+      staffErr = e instanceof Error ? e.message : "No se pudo guardar el mensaje de la cuenta regresiva.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  window.clearCountdownMessage = async () => {
+    convCdMsgDraft = "";
+    convCdMsgDirty = true;
+    const el = $("conv_cd_msg");
+    if (el) el.value = "";
+    return window.saveCountdownMessage();
+  };
+
   const convocatoriaPanel = () => {
     const isOpen = convocatoria.applicationsOpen !== false;
     const agOpen = convocatoria.agEnabled === true;
@@ -3497,6 +3699,7 @@ render();
     const pendingPurge = (staffApps || []).filter((x) => (x.res === "re" || x.baja) && hasSensitiveDocsUi(x)).length;
     const ac = cloud && typeof cloud.getAppCheckStatus === "function" ? cloud.getAppCheckStatus() : { configured: false, active: false, provider: "none" };
     const msgVal = convMsgDirty ? convMsgDraft : (convocatoria.closedMessage || DEFAULT_CLOSED_MSG);
+    const cdMsgVal = convCdMsgDirty ? convCdMsgDraft : (convocatoria.countdownMessage || "");
     const st = getConvStatusUi(convocatoria, Date.now());
     const sDate = convSchedDirty ? convSchedDraft.startDate : (convocatoria.startDate || "");
     const sTime = convSchedDirty ? convSchedDraft.startTime : (convocatoria.startTime || "");
@@ -3534,6 +3737,12 @@ render();
           <button type="button" class="btn l" onclick="clearConvocatoriaSchedule()" ${cloudBusy || (!hasSched && !sDate && !eDate && !sTime && !eTime) ? "disabled" : ""}>Quitar programación</button>
         </div>
         ${hasSched ? `<p class="hint" style="margin:8px 0 0">Programación activa:${convocatoria.startAtMs ? ` <b>Inicio:</b> ${esc(fmtConvAr(convocatoria.startAtMs))}` : ""}${convocatoria.startAtMs && convocatoria.endAtMs ? " · " : ""}${convocatoria.endAtMs ? ` <b>Finalización:</b> ${esc(fmtConvAr(convocatoria.endAtMs))}` : ""} (hora Argentina).</p>` : `<p class="hint" style="margin:8px 0 0">Sin fechas programadas: la convocatoria abre y cierra solo con los botones manuales.</p>`}
+        <label for="conv_cd_msg" style="margin-top:12px">Mensaje personalizado de la cuenta regresiva <span class="hint">(visible para Administrador C1, RR. HH. y en «Postularme»)</span></label>
+        <textarea id="conv_cd_msg" maxlength="500" style="min-height:68px" placeholder="Ej: ¡Últimos días para sumarte al equipo de la Fundación! Completá tu postulación antes del cierre." oninput="window.__setConvCdMsg(this.value)">${esc(cdMsgVal)}</textarea>
+        <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px">
+          <button type="button" class="btn l" onclick="saveCountdownMessage()" ${cloudBusy ? "disabled" : ""}>Guardar mensaje de cuenta regresiva</button>
+          ${cdMsgVal ? `<button type="button" class="btn l" onclick="clearCountdownMessage()" ${cloudBusy ? "disabled" : ""}>Quitar mensaje</button>` : ""}
+        </div>
       </div>
       <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--bd)">
         <p style="margin:0 0 6px"><b>Ayudante General</b> (16 a 19 años · solo Argentina): <span class="pill" style="background:${agOpen ? "#e3f6ec" : "#fde8e8"};color:${agOpen ? "#0a5a3a" : "#9b1c1c"}">${agOpen ? "✓ Habilitado" : "✕ Deshabilitado por el momento"}</span></p>
@@ -3757,10 +3966,11 @@ render();
         <button type="button" class="soc-tab${rhSec === "red" ? " on" : ""}" onclick="SapevPortal.setRhSection('red')">💬 Red Social</button>
         <button type="button" class="soc-tab${rhSec === "calendario" ? " on" : ""}" onclick="SapevPortal.setRhSection('calendario')">📅 Calendario</button>
       </div>` : "";
-      if (rhCtx && rhSec === "organigrama") return `${top}${notices}${rhSecNav}${window.SapevPortal.renderRhOrganigramaCard(rhCtx)}`;
-      if (rhCtx && rhSec === "red") return `${top}${notices}${rhSecNav}${window.SapevPortal.renderSocialSection(rhCtx)}`;
-      if (rhCtx && rhSec === "calendario") return `${top}${notices}${rhSecNav}${window.SapevPortal.renderCalendarSection(rhCtx)}`;
-      return `${top}${notices}${rhSecNav}${adm ? convocatoriaPanel() : ""}${adm ? legacyImportCard() : ""}${adm ? staffPanelCloud() : ""}
+      const cdBannerRh = convLoaded ? renderCountdownBanner("rh") : "";
+      if (rhCtx && rhSec === "organigrama") return `${top}${notices}${cdBannerRh}${rhSecNav}${window.SapevPortal.renderRhOrganigramaCard(rhCtx)}`;
+      if (rhCtx && rhSec === "red") return `${top}${notices}${cdBannerRh}${rhSecNav}${window.SapevPortal.renderSocialSection(rhCtx)}`;
+      if (rhCtx && rhSec === "calendario") return `${top}${notices}${cdBannerRh}${rhSecNav}${window.SapevPortal.renderCalendarSection(rhCtx)}`;
+      return `${top}${notices}${cdBannerRh}${rhSecNav}${adm ? convocatoriaPanel() : ""}${adm ? legacyImportCard() : ""}${adm ? staffPanelCloud() : ""}
         <h2>Postulaciones (${filtered.length}${hasFilters ? " de " + total : ""})</h2>
         ${kpis}${tools}
         <div class="card scr"><table><tr><th>Código</th><th>Postulante</th><th>Puesto</th><th>Etapas</th><th>Estado</th><th></th></tr>${rowsHtml}</table></div>
@@ -3904,6 +4114,7 @@ render();
     }
     if (V.tab === "form" && $("app")) {
       const convSt = getConvStatusUi(convocatoria, Date.now());
+      const cdBannerForm = convLoaded ? renderCountdownBanner("form") : "";
       if (!convLoaded && !cloudError) {
         $("app").innerHTML = `<h2>Postularme</h2><div class="card"><p class="hint">Verificando si la convocatoria está abierta...</p></div>`;
       } else if (!convSt.open) {
@@ -3915,11 +4126,15 @@ render();
           : (convSt.code === "after_end"
             ? `<div class="err" style="margin-bottom:10px"><b>Período finalizado el:</b> ${esc(fmtConvAr(convSt.endAtMs))} (hora Argentina, UTC-3)</div>`
             : "");
-        $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">${heading}</h3>${schedInfo}<p style="font-size:16px;line-height:1.55">${esc(convocatoria.closedMessage || DEFAULT_CLOSED_MSG)}</p><div class="ok-b">Si ya enviaste una postulación anteriormente, podés consultarla desde la pestaña <b>«Seguir mi postulación»</b>.</div></div>`;
+        $("app").innerHTML = `<h2>Postularme</h2>${cdBannerForm}<div class="card"><h3 style="margin-top:0">${heading}</h3>${schedInfo}<p style="font-size:16px;line-height:1.55">${esc(convocatoria.closedMessage || DEFAULT_CLOSED_MSG)}</p><div class="ok-b">Si ya enviaste una postulación anteriormente, podés consultarla desde la pestaña <b>«Seguir mi postulación»</b>.</div></div>`;
       } else if (applicantUser && ownApps.length > 0) {
         const ex = ownApps[0];
-        $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">Ya tenés una postulación registrada</h3><p style="font-size:16px;line-height:1.55">Tu cuenta <b>${esc(applicantUser.email || "")}</b> ya tiene la postulación <b>${esc(ex.code)}</b> registrada. Para evitar duplicados, solo se permite una postulación por persona y por cuenta.</p><div class="row" style="justify-content:flex-start"><button class="btn v" data-code="${esc(ex.code)}" onclick="V.code=this.dataset.code;V.tab='seg';V.err='';applicantErr='';render()">Ver mi postulación / Mi cuenta</button></div></div>`;
+        $("app").innerHTML = `<h2>Postularme</h2>${cdBannerForm}<div class="card"><h3 style="margin-top:0">Ya tenés una postulación registrada</h3><p style="font-size:16px;line-height:1.55">Tu cuenta <b>${esc(applicantUser.email || "")}</b> ya tiene la postulación <b>${esc(ex.code)}</b> registrada. Para evitar duplicados, solo se permite una postulación por persona y por cuenta.</p><div class="row" style="justify-content:flex-start"><button class="btn v" data-code="${esc(ex.code)}" onclick="V.code=this.dataset.code;V.tab='seg';V.err='';applicantErr='';render()">Ver mi postulación / Mi cuenta</button></div></div>`;
       } else {
+        if (cdBannerForm && !$("app").querySelector(".cd-banner")) {
+          const h2El = $("app").querySelector("h2");
+          if (h2El) h2El.insertAdjacentHTML("afterend", cdBannerForm);
+        }
         if (V.step === 4) {
           const card = $("app").querySelector(".card");
           if (card && !card.querySelector(".cloud-auth-box")) {
@@ -4045,9 +4260,11 @@ render();
           endTime: "",
           startAtMs: 0,
           endAtMs: 0,
+          countdownMessage: "",
         };
         window.__agEnabled = convocatoria.agEnabled === true;
         if (!convMsgDirty) convMsgDraft = convocatoria.closedMessage || DEFAULT_CLOSED_MSG;
+        if (!convCdMsgDirty) convCdMsgDraft = convocatoria.countdownMessage || "";
         if (!convSchedDirty) {
           convSchedDraft = {
             startDate: convocatoria.startDate || "",

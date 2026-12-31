@@ -84,4 +84,9 @@ assert.ok(cfHeaders.includes("Content-Security-Policy") && cfHeaders.includes("S
 // 11. Admin password change safety (no unrequested generator button, confirmation checkbox required)
 assert.ok(!indexHtml.includes("suggestStrongAdminPw") && indexHtml.includes("adm_pw_ack"), "Admin password change must require explicit confirmation checkbox without generator button");
 
-console.log("ALL_SECURITY_UNIT_TESTS_PASSED (11/11)");
+// 12. Countdown message validation and safe DOM ticking
+assert.ok(fsRules.includes("countdownMessage") && fsRules.includes("isStrLen(data.countdownMessage, 500)"), "firestore.rules must validate countdownMessage length <= 500");
+assert.ok(fbJs.includes("countdownMessage") && fbJs.includes("clip(String(countdownMessageOpt"), "sapev-firebase.js must sanitize countdownMessage");
+assert.ok(indexHtml.includes("esc(meta.customMsg)") && indexHtml.includes("updateCountdownNodes") && indexHtml.includes("textContent = pad2("), "index.html must escape countdownMessage and update timer digits safely via textContent");
+
+console.log("ALL_SECURITY_UNIT_TESTS_PASSED (12/12)");

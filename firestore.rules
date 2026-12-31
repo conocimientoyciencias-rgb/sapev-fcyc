@@ -147,7 +147,7 @@ service cloud.firestore {
 
     function isValidConvocatoria(data) {
       return data.keys().hasAll(['applicationsOpen', 'closedMessage', 'updatedAt']) &&
-        data.keys().hasOnly(['applicationsOpen', 'closedMessage', 'updatedAt', 'agEnabled', 'docRetentionDays', 'startDate', 'startTime', 'endDate', 'endTime', 'startAtMs', 'endAtMs']) &&
+        data.keys().hasOnly(['applicationsOpen', 'closedMessage', 'updatedAt', 'agEnabled', 'docRetentionDays', 'startDate', 'startTime', 'endDate', 'endTime', 'startAtMs', 'endAtMs', 'countdownMessage']) &&
         data.applicationsOpen is bool &&
         (!('agEnabled' in data) || data.agEnabled is bool) &&
         (!('docRetentionDays' in data) || (data.docRetentionDays is int && data.docRetentionDays >= 0 && data.docRetentionDays <= 365)) &&
@@ -158,6 +158,7 @@ service cloud.firestore {
         (!('startAtMs' in data) || (data.startAtMs is number && data.startAtMs >= 0 && data.startAtMs <= 4102444800000)) &&
         (!('endAtMs' in data) || (data.endAtMs is number && data.endAtMs >= 0 && data.endAtMs <= 4102444800000)) &&
         (data.get('startAtMs', 0) == 0 || data.get('endAtMs', 0) == 0 || data.get('endAtMs', 0) > data.get('startAtMs', 0)) &&
+        (!('countdownMessage' in data) || isStrLen(data.countdownMessage, 500)) &&
         isStrLen(data.closedMessage, 1000) &&
         data.updatedAt is timestamp;
     }

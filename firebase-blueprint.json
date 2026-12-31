@@ -15,6 +15,7 @@
         "endTime": { "type": "string", "maxLength": 5, "pattern": "^$|^[0-2][0-9]:[0-5][0-9]$" },
         "startAtMs": { "type": "number" },
         "endAtMs": { "type": "number" },
+        "countdownMessage": { "type": "string", "maxLength": 500 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["applicationsOpen", "closedMessage", "updatedAt"]

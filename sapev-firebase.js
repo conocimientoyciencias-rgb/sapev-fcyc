@@ -616,6 +616,7 @@ let state = {
     endTime: "",
     startAtMs: 0,
     endAtMs: 0,
+    countdownMessage: "",
   },
 };
 
@@ -894,6 +895,7 @@ export const SapevCloud = {
               : DEFAULT_CLOSED_MESSAGE,
             agEnabled: d.agEnabled === true,
             docRetentionDays,
+            countdownMessage: typeof d.countdownMessage === "string" ? clip(d.countdownMessage.trim(), 500) : "",
             ...sched,
           };
         } else {
@@ -908,6 +910,7 @@ export const SapevCloud = {
             endTime: "",
             startAtMs: 0,
             endAtMs: 0,
+            countdownMessage: "",
           };
         }
         if (onUpdate) onUpdate(state.convocatoria);
@@ -918,7 +921,7 @@ export const SapevCloud = {
     );
   },
 
-  async setConvocatoria(applicationsOpen, closedMessageRaw, agEnabledOpt, docRetentionDaysOpt, scheduleOpt) {
+  async setConvocatoria(applicationsOpen, closedMessageRaw, agEnabledOpt, docRetentionDaysOpt, scheduleOpt, countdownMessageOpt) {
     if (!state.staffRole.isAdmin || !state.staffUser) {
       throw new Error("Solo el Administrador C1 puede abrir o cerrar las postulaciones.");
     }
@@ -926,6 +929,9 @@ export const SapevCloud = {
     const agEnabled = agEnabledOpt === undefined ? state.convocatoria.agEnabled === true : Boolean(agEnabledOpt);
     const rawRet = docRetentionDaysOpt === undefined ? Number(state.convocatoria.docRetentionDays ?? 0) : Number(docRetentionDaysOpt);
     const docRetentionDays = Number.isFinite(rawRet) ? Math.min(365, Math.max(0, Math.round(rawRet))) : 0;
+    const countdownMessage = countdownMessageOpt === undefined
+      ? clip(String(state.convocatoria.countdownMessage || "").trim(), 500)
+      : clip(String(countdownMessageOpt || "").trim(), 500);
     const schedInput = scheduleOpt === undefined ? state.convocatoria : (scheduleOpt || {});
     const rawStartDate = String(schedInput.startDate || "").trim();
     const rawStartTime = String(schedInput.startTime || "").trim();
@@ -965,6 +971,7 @@ export const SapevCloud = {
         closedMessage: msg,
         agEnabled,
         docRetentionDays,
+        countdownMessage,
         ...schedPayload,
         updatedAt: serverTimestamp(),
       });
@@ -973,6 +980,7 @@ export const SapevCloud = {
         closedMessage: msg,
         agEnabled,
         docRetentionDays,
+        countdownMessage,
         ...schedPayload,
       };
       return state.convocatoria;
