@@ -68,6 +68,26 @@ service cloud.firestore {
       );
     }
 
+    function isMinorSensitiveFile(fileId) {
+      return fileId in ['file_faut', 'file_ftdoc', 'file_ftdoc2'];
+    }
+
+    function isSensitiveDocFile(fileId) {
+      return fileId in ['file_fdoc', 'file_fdoc2', 'file_faut', 'file_ftdoc', 'file_ftdoc2'];
+    }
+
+    function canAccessAppOwnerOrAdmin(appId) {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/applications/$(appId)) &&
+        isAppOwnerData(parentApp(appId))
+      );
+    }
+
+    function canReadAppFile(appId, fileId) {
+      return canAccessAppOwnerOrAdmin(appId) || (isStaff() && !isMinorSensitiveFile(fileId));
+    }
+
     function isStrLen(val, maxLen) {
       return val is string && val.size() <= maxLen;
     }
@@ -595,9 +615,15 @@ service cloud.firestore {
     }
 
     match /config/admin_lock {
-      allow get: if isSignedIn();
+      allow get: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'c1-admin@sapev-fcyc.firebaseapp.com'
+      );
       allow list: if false;
       allow create: if isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'c1-admin@sapev-fcyc.firebaseapp.com' &&
         !exists(/databases/$(database)/documents/config/admin_lock) &&
         isValidAdminLock(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
@@ -929,6 +955,8 @@ service cloud.firestore {
         incoming().createdAt == request.time && (
           isAdmin() || (
             isSignedIn() &&
+            request.auth.token.email is string &&
+            request.auth.token.email.lower() == 'c1-admin@sapev-fcyc.firebaseapp.com' &&
             request.auth.uid == uid &&
             !exists(/databases/$(database)/documents/config/admin_lock) &&
             existsAfter(/databases/$(database)/documents/config/admin_lock) &&
@@ -1152,7 +1180,7 @@ service cloud.firestore {
           isValidMeritPointUpdate(incoming()) &&
           (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
           (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid);
-        allow delete: if isStaff() && isValidId(appId) && isValidId(pointId);
+        allow delete: if isAdmin() && isValidId(appId) && isValidId(pointId);
       }
 
       match /tasks/{taskId} {
@@ -1185,8 +1213,8 @@ service cloud.firestore {
       }
 
       match /files/{fileId} {
-        allow get: if isValidId(appId) && isValidId(fileId) && canAccessApp(appId);
-        allow list: if canAccessApp(appId);
+        allow get: if isValidId(appId) && isValidId(fileId) && canReadAppFile(appId, fileId);
+        allow list: if isValidId(appId) && canAccessAppOwnerOrAdmin(appId);
         allow create: if isSignedIn() &&
           isValidId(appId) &&
           isValidId(fileId) &&
@@ -1194,21 +1222,21 @@ service cloud.firestore {
           (fileId != 'file_faut' || incoming().type in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']) &&
           incoming().uploadedByUid == request.auth.uid &&
           incoming().createdAt == request.time &&
-          canAccessApp(appId) &&
-          (!(fileId in ['file_fdoc', 'file_fdoc2', 'file_faut', 'file_ftdoc', 'file_ftdoc2']) || (parentApp(appId).res != 're' && parentApp(appId).get('baja', false) != true));
-        allow update: if isStaff() &&
-          isValidId(appId) &&
+          canReadAppFile(appId, fileId) &&
+          (!isSensitiveDocFile(fileId) || (exists(/databases/$(database)/documents/applications/$(appId)) && parentApp(appId).res != 're' && parentApp(appId).get('baja', false) != true));
+        allow update: if isValidId(appId) &&
           isValidId(fileId) &&
+          (isMinorSensitiveFile(fileId) ? isAdmin() : isStaff()) &&
           isValidFileMeta(incoming()) &&
           incoming().uploadedByUid == request.auth.uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid']) &&
-          (!(fileId in ['file_fdoc', 'file_fdoc2', 'file_faut', 'file_ftdoc', 'file_ftdoc2']) || (exists(/databases/$(database)/documents/applications/$(appId)) && parentApp(appId).res != 're' && parentApp(appId).get('baja', false) != true));
-        allow delete: if isStaff() && isValidId(appId) && isValidId(fileId);
+          (!isSensitiveDocFile(fileId) || (exists(/databases/$(database)/documents/applications/$(appId)) && parentApp(appId).res != 're' && parentApp(appId).get('baja', false) != true));
+        allow delete: if isValidId(appId) && isValidId(fileId) && (isMinorSensitiveFile(fileId) ? isAdmin() : isStaff());
 
         match /chunks/{chunkId} {
-          allow get: if isValidId(appId) && isValidId(fileId) && isValidId(chunkId) && canAccessApp(appId);
-          allow list: if canAccessApp(appId);
+          allow get: if isValidId(appId) && isValidId(fileId) && isValidId(chunkId) && canReadAppFile(appId, fileId);
+          allow list: if isValidId(appId) && isValidId(fileId) && canReadAppFile(appId, fileId);
           allow create: if isSignedIn() &&
             isValidId(appId) &&
             isValidId(fileId) &&
@@ -1216,8 +1244,9 @@ service cloud.firestore {
             isValidFileChunk(incoming()) &&
             incoming().uploadedByUid == request.auth.uid &&
             incoming().createdAt == request.time &&
-            canAccessApp(appId);
-          allow update, delete: if isStaff() && isValidId(appId) && isValidId(fileId) && isValidId(chunkId);
+            canReadAppFile(appId, fileId) &&
+            (!isSensitiveDocFile(fileId) || (exists(/databases/$(database)/documents/applications/$(appId)) && parentApp(appId).res != 're' && parentApp(appId).get('baja', false) != true));
+          allow update, delete: if isValidId(appId) && isValidId(fileId) && isValidId(chunkId) && (isMinorSensitiveFile(fileId) ? isAdmin() : isStaff());
         }
       }
     }

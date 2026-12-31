@@ -120,23 +120,15 @@ function ctxForScope(scope) {
 
 function handleFirestoreError(error, operationType, path, authInst = applicantAuth) {
   const user = authInst?.currentUser || null;
+  const errCode = error && typeof error === "object" && "code" in error ? String(error.code || "") : "";
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: user?.uid || null,
-      email: user?.email || null,
-      emailVerified: user?.emailVerified ?? null,
-      isAnonymous: user?.isAnonymous ?? null,
-      tenantId: user?.tenantId || null,
-      providerInfo: (user?.providerData || []).map((p) => ({
-        providerId: p.providerId || null,
-        email: p.email || null,
-      })),
-    },
+    code: errCode || null,
+    authenticated: Boolean(user),
     operationType,
     path,
   };
-  console.error("Firestore Error: ", JSON.stringify(errInfo));
+  console.error("Firestore Error:", errInfo.operationType, errInfo.path, errInfo.code || "unknown");
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -223,9 +215,55 @@ function safeRasterDataUrl(raw, maxLen = 195000) {
   return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ? s : "";
 }
 
+const MINOR_SENSITIVE_DOC_KEYS = ["faut", "ftdoc", "ftdoc2"];
+const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"]);
+
 function safeFileMime(raw) {
   const t = String(raw || "").trim().toLowerCase().split(";")[0];
   return ALLOWED_UPLOAD_MIMES.has(t) ? t : "application/octet-stream";
+}
+
+function detectMagicMime(bytes) {
+  if (!bytes || bytes.length < 4) return "";
+  if (bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d) {
+    return "application/pdf";
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return "image/png";
+  }
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+    return "image/gif";
+  }
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return "image/webp";
+  }
+  return "";
+}
+
+async function validateFileMagicBytes(fileObj, imagesOnly = false) {
+  if (!fileObj || typeof fileObj.slice !== "function") {
+    return { ok: false, detectedMime: "", reason: "Archivo inválido." };
+  }
+  const declared = String(fileObj.type || "").trim().toLowerCase().split(";")[0];
+  if (imagesOnly ? !ALLOWED_IMAGE_MIMES.has(declared) : !ALLOWED_UPLOAD_MIMES.has(declared)) {
+    return { ok: false, detectedMime: "", reason: imagesOnly ? "Solo se permiten imágenes JPG, PNG, WEBP o GIF." : "Solo se permiten archivos PDF o imágenes JPG, PNG, WEBP o GIF." };
+  }
+  const buf = await fileObj.slice(0, 16).arrayBuffer();
+  const detectedMime = detectMagicMime(new Uint8Array(buf));
+  if (!detectedMime) {
+    return { ok: false, detectedMime: "", reason: "El contenido real del archivo no coincide con un PDF ni una imagen válida." };
+  }
+  if (imagesOnly && !ALLOWED_IMAGE_MIMES.has(detectedMime)) {
+    return { ok: false, detectedMime, reason: "La autorización debe ser una imagen válida (JPG, PNG, WEBP o GIF)." };
+  }
+  const normalizedDeclared = declared === "image/jpg" ? "image/jpeg" : declared;
+  if (detectedMime !== normalizedDeclared) {
+    return { ok: false, detectedMime, reason: "La extensión o tipo declarado no coincide con el contenido real del archivo." };
+  }
+  return { ok: true, detectedMime, reason: "" };
 }
 
 function normalizeStrList(val) {
@@ -652,6 +690,7 @@ export const SapevCloud = {
   getConvocatoria: () => state.convocatoria,
   getAppCheckStatus: () => ({ ...appCheckStatus }),
   sensitiveDocKeys: [...SENSITIVE_DOC_KEYS],
+  minorSensitiveDocKeys: [...MINOR_SENSITIVE_DOC_KEYS],
   hasPendingSensitiveDocs(appObj) {
     if (!appObj || !appObj.f) return false;
     const files = appObj.f.files && typeof appObj.f.files === "object" ? appObj.f.files : {};
@@ -659,7 +698,11 @@ export const SapevCloud = {
   },
   defaultClosedMessage: DEFAULT_CLOSED_MESSAGE,
   resetContactEmail: RESET_CONTACT_EMAIL,
-  adminKeyHash: ADMIN_KEY_HASH,
+  async verifyAdminKey(raw) {
+    const h = await sha256Hex(String(raw || "").trim());
+    return h === ADMIN_KEY_HASH;
+  },
+  validateFileMagicBytes,
   friendlyAuthError,
   sha256Hex,
 
@@ -2103,13 +2146,15 @@ export const SapevCloud = {
     const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
     if (!user || !fileObj) return null;
-    const rawMime = String(fileObj.type || "").trim().toLowerCase().split(";")[0];
-    if (!ALLOWED_UPLOAD_MIMES.has(rawMime)) {
-      throw new Error("Solo se permiten archivos PDF o imágenes JPG, PNG, WEBP o GIF.");
+    const fileId = isExactId ? keyOrId : `file_${keyOrId}`;
+    const imagesOnly = fileId === "file_faut";
+    const magic = await validateFileMagicBytes(fileObj, imagesOnly);
+    if (!magic.ok) {
+      throw new Error(magic.reason || "El contenido real del archivo no es válido.");
     }
     const processed = await compressImageIfNeeded(fileObj);
     const dataUrl = await readAsDataUrl(processed);
-    const safeMime = safeFileMime(processed.type || fileObj.type);
+    const safeMime = safeFileMime(processed.type || magic.detectedMime || fileObj.type);
     const chunks = [];
     for (let i = 0; i < dataUrl.length; i += CHUNK_SIZE) {
       chunks.push(dataUrl.slice(i, i + CHUNK_SIZE));
@@ -2117,7 +2162,6 @@ export const SapevCloud = {
     if (chunks.length > MAX_CHUNKS) {
       throw new Error("El archivo supera el tamaño máximo permitido para la nube.");
     }
-    const fileId = isExactId ? keyOrId : `file_${keyOrId}`;
     const filePath = `applications/${code}/files/${fileId}`;
     try {
       await setDoc(doc(db, "applications", code, "files", fileId), {
@@ -2311,7 +2355,7 @@ export const SapevCloud = {
 
   async deleteMeritPoint(code, pointId) {
     const user = staffAuth.currentUser;
-    if (!user || !state.staffRole.isStaff) throw new Error("Solo RR. HH. puede eliminar puntos de mérito.");
+    if (!user || !state.staffRole.isAdmin) throw new Error("Solo el Administrador C1 puede eliminar puntos de mérito.");
     if (!code || !pointId) return;
     const path = `applications/${code}/merit_points/${pointId}`;
     try {
