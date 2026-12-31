@@ -729,7 +729,7 @@ render();
 </script>
 <script>render(true);</script>
 <script src="./sapev-portal.js?v=10"></script>
-<script type="module" src="./sapev-firebase.js?v=31" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=32" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -1777,6 +1777,63 @@ render();
       staffMsg = "Datos del postulante / voluntario guardados en la nube.";
     } catch (e) {
       staffErr = e instanceof Error ? e.message : "No se pudieron guardar los datos.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  window.suggestStrongAdminPw = () => {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_=+";
+    const buf = new Uint32Array(20);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(buf);
+    } else {
+      showBoxMsg($("adm_pw_msg"), "err", "Este navegador no soporta generación criptográfica segura. Usá tu gestor de contraseñas.");
+      return;
+    }
+    const generated = Array.from(buf, (n) => alphabet[n % alphabet.length]).join("");
+    const n1 = $("adm_pw_new");
+    const n2 = $("adm_pw_new2");
+    if (n1) { n1.value = generated; n1.type = "text"; }
+    if (n2) { n2.value = generated; n2.type = "text"; }
+    showBoxMsg($("adm_pw_msg"), "ok-b", "Clave generada. Copiala y guardala en tu gestor de contraseñas antes de tocar «Actualizar clave».");
+  };
+
+  window.toggleAdminNewPwVis = () => {
+    ["adm_pw_new", "adm_pw_new2"].forEach((id) => {
+      const el = $(id);
+      if (el) el.type = el.type === "password" ? "text" : "password";
+    });
+  };
+
+  window.changeAdminPasswordUi = async () => {
+    if (!cloud || !staffRole.isAdmin || !staffUser) return;
+    const curEl = $("adm_pw_cur");
+    const n1El = $("adm_pw_new");
+    const n2El = $("adm_pw_new2");
+    const msgEl = $("adm_pw_msg");
+    const cur = (curEl?.value || "").trim();
+    const n1 = (n1El?.value || "").trim();
+    const n2 = (n2El?.value || "").trim();
+    if (!cur) return showBoxMsg(msgEl, "err", "Ingresá tu clave actual.");
+    if (n1.length < 16) return showBoxMsg(msgEl, "err", "La nueva clave debe tener al menos 16 caracteres.");
+    if (n1 !== n2) return showBoxMsg(msgEl, "err", "Las dos claves nuevas no coinciden.");
+    if (n1 === cur) return showBoxMsg(msgEl, "err", "La nueva clave debe ser distinta a la actual.");
+    cloudBusy = true;
+    staffErr = "";
+    staffMsg = "";
+    try {
+      await cloud.changeAdminPassword(cur, n1);
+      if (curEl) curEl.value = "";
+      if (n1El) { n1El.value = ""; n1El.type = "password"; }
+      if (n2El) { n2El.value = ""; n2El.type = "password"; }
+      if (typeof cloud.addAuditLog === "function") {
+        await cloud.addAuditLog(V.who?.cup || "C1-ADMIN", "-", "Actualizó la clave de acceso de Administrador C1").catch(() => {});
+      }
+      staffMsg = "Clave de Administrador C1 actualizada correctamente en Firebase Authentication.";
+    } catch (e) {
+      staffErr = e instanceof Error ? e.message : "No se pudo actualizar la clave.";
     } finally {
       cloudBusy = false;
       render(true);
@@ -3652,6 +3709,23 @@ render();
           : "";
         return `<div class="msg t"><b>${esc(m.u)}</b>: ${esc(m.t)}<br><span class="hint">${fmtTime(m.at)}${delRh}</span></div>`;
       }).join("");
+      const adminPwPanel = adm
+        ? `<div class="card">
+            <h3 style="margin-top:0">Cambiar mi clave de Administrador C1</h3>
+            <p class="hint" style="margin-top:0">Actualiza tu contraseña directamente en Firebase Authentication sin borrar tu cuenta ni cambiar tu UID. Usá al menos <b>16 caracteres</b> y guardala en tu gestor de contraseñas.</p>
+            <div class="g">
+              <div><label for="adm_pw_cur">Clave actual</label><input id="adm_pw_cur" type="password" autocomplete="current-password" placeholder="Tu clave actual"></div>
+              <div><label for="adm_pw_new">Nueva clave (mín. 16 caracteres)</label><input id="adm_pw_new" type="password" autocomplete="new-password" placeholder="Nueva clave larga y aleatoria"></div>
+              <div><label for="adm_pw_new2">Repetir nueva clave</label><input id="adm_pw_new2" type="password" autocomplete="new-password" placeholder="Repetí la nueva clave"></div>
+            </div>
+            <div class="row" style="justify-content:flex-start;gap:8px;margin-top:10px;flex-wrap:wrap">
+              <button type="button" class="btn v" onclick="changeAdminPasswordUi()" ${cloudBusy ? "disabled" : ""}>Actualizar clave</button>
+              <button type="button" class="btn l" onclick="suggestStrongAdminPw()" ${cloudBusy ? "disabled" : ""}>Generar clave segura (20 caract.)</button>
+              <button type="button" class="btn l" onclick="toggleAdminNewPwVis()" ${cloudBusy ? "disabled" : ""}>Mostrar / ocultar</button>
+            </div>
+            <div id="adm_pw_msg"></div>
+          </div>`
+        : "";
       const wipePanel = adm
         ? `<div class="card" style="border-color:#f3c7c7">
             <h3 style="margin-top:0;color:#b42318">Limpiar datos de prueba (iniciar desde cero)</h3>
@@ -3707,6 +3781,7 @@ render();
         ${volunteerChatCard("staff")}
         <div class="card"><h3 style="margin-top:0">Chat interno de RR. HH.</h3><div style="max-height:260px;overflow:auto">${rhChatItems || '<p class="hint">Sin mensajes todavía.</p>'}</div>${renderEmojiStrip("chat")}<div class="chat-composer"><button type="button" class="btn l" style="padding:8px 12px;min-width:44px" aria-label="Abrir selector de emojis" data-t="chat" onclick="toggleEmoji(this.dataset.t)">😊</button><input id="chat" name="chat" autocomplete="off" placeholder="Escribir al equipo de RR. HH." value="${esc(rhChatDraft)}" oninput="window.__setChatDraft('rh',this.value)" onkeydown="if(event.key==='Enter')chatRH()"><button type="button" class="btn" onclick="chatRH()">Enviar</button></div></div>
         ${auditPanel()}
+        ${adminPwPanel}
         ${wipePanel}`;
     }
     const f = a.f, est = f.carrera || f.titulo || f.colegio || "";

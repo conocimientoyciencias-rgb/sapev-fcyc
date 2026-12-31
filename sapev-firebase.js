@@ -6,6 +6,7 @@ import {
   createUserWithEmailAndPassword,
   reauthenticateWithCredential,
   EmailAuthProvider,
+  updatePassword,
   sendPasswordResetEmail,
   signOut as fbSignOut,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js";
@@ -826,6 +827,40 @@ export const SapevCloud = {
       const code = err && err.code ? err.code : "";
       if (code === "auth/wrong-password" || code === "auth/invalid-credential" || code === "auth/user-mismatch") {
         throw new Error("Clave de Administrador C1 incorrecta.");
+      }
+      throw new Error(friendlyAuthError(err));
+    }
+  },
+  async changeAdminPassword(currentClaveRaw, newClaveRaw) {
+    const user = staffAuth.currentUser;
+    if (!user || !state.staffRole.isAdmin) {
+      throw new Error("Solo el Administrador C1 puede cambiar su clave.");
+    }
+    const currentClave = String(currentClaveRaw || "").trim();
+    const newClave = String(newClaveRaw || "").trim();
+    if (!currentClave) throw new Error("Ingresá tu clave actual de Administrador C1.");
+    if (newClave.length < 16) throw new Error("La nueva clave debe tener al menos 16 caracteres.");
+    if (newClave === currentClave) throw new Error("La nueva clave debe ser distinta a la actual.");
+    const cred = EmailAuthProvider.credential(user.email || ADMIN_AUTH_EMAIL, currentClave);
+    try {
+      await reauthenticateWithCredential(user, cred);
+    } catch (err) {
+      const code = err && err.code ? err.code : "";
+      if (code === "auth/wrong-password" || code === "auth/invalid-credential" || code === "auth/user-mismatch") {
+        throw new Error("La clave actual de Administrador C1 es incorrecta.");
+      }
+      throw new Error(friendlyAuthError(err));
+    }
+    try {
+      await updatePassword(user, newClave);
+      return true;
+    } catch (err) {
+      const code = err && err.code ? err.code : "";
+      if (code === "auth/weak-password") {
+        throw new Error("Firebase rechazó la clave por ser débil. Usá una clave más larga y variada.");
+      }
+      if (code === "auth/requires-recent-login") {
+        throw new Error("Por seguridad, cerrá sesión, volvé a ingresar y repetí el cambio de clave.");
       }
       throw new Error(friendlyAuthError(err));
     }
