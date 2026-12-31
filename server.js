@@ -97,6 +97,23 @@ app.use((_req, res) => {
   res.status(404).type("text/plain").send("Not Found");
 });
 
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`S.A.Pe.V. server listening on http://${HOST}:${PORT}`);
 });
+
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} is already in use on ${HOST}. Exiting cleanly so the old instance isn't duplicated.`);
+    process.exit(1);
+  }
+  console.error("Server error:", err);
+  process.exit(1);
+});
+
+const shutdown = () => {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+};
+
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
