@@ -26,6 +26,11 @@ import {
   onSnapshot,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js";
+import {
+  initializeAppCheck,
+  ReCaptchaV3Provider,
+  ReCaptchaEnterpriseProvider,
+} from "https://www.gstatic.com/firebasejs/11.4.0/firebase-app-check.js";
 
 const ADMIN_KEY_HASH = "c942d5f599addda517c2e976da30642aeb36e92b86b732d389f0c1e9ac8b3f08";
 const ADMIN_AUTH_EMAIL = "c1-admin@sapev-fcyc.firebaseapp.com";
@@ -33,6 +38,8 @@ const STAFF_APP_NAME = "sapev-rh";
 const RESET_CONTACT_EMAIL = "mesadeentrada.fcyc@gmail.com";
 const CHUNK_SIZE = 580000;
 const MAX_CHUNKS = 8;
+const SENSITIVE_DOC_KEYS = ["fdoc", "fdoc2", "faut", "ftdoc", "ftdoc2"];
+const appCheckStatus = { configured: false, active: false, provider: "none", error: "" };
 
 const OperationType = {
   CREATE: "create",
@@ -81,6 +88,23 @@ try {
     : initializeApp(cfg, STAFF_APP_NAME);
   staffDb = initDb(staffApp, cfg.firestoreDatabaseId);
   staffAuth = getAuth(staffApp);
+
+  // Firebase App Check (anti-bots) cuando hay una clave pública de reCAPTCHA v3/Enterprise en firebase-applet-config.json
+  const rcKey = typeof cfg.recaptchaSiteKey === "string" ? cfg.recaptchaSiteKey.trim() : "";
+  if (rcKey) {
+    appCheckStatus.configured = true;
+    const useEnterprise = String(cfg.appCheckProvider || "").toLowerCase() === "enterprise";
+    appCheckStatus.provider = useEnterprise ? "recaptcha-enterprise" : "recaptcha-v3";
+    try {
+      const mkProvider = () =>
+        useEnterprise ? new ReCaptchaEnterpriseProvider(rcKey) : new ReCaptchaV3Provider(rcKey);
+      initializeAppCheck(applicantApp, { provider: mkProvider(), isTokenAutoRefreshEnabled: true });
+      initializeAppCheck(staffApp, { provider: mkProvider(), isTokenAutoRefreshEnabled: true });
+      appCheckStatus.active = true;
+    } catch (acErr) {
+      appCheckStatus.error = acErr instanceof Error ? acErr.message : String(acErr);
+    }
+  }
 } catch (err) {
   const msg = "Error al inicializar Firebase: " + (err instanceof Error ? err.message : String(err));
   window.SapevCloudError = msg;
@@ -296,6 +320,18 @@ function toAppPayload(appObj, ownerUid, ownerEmail, isCreate) {
     const jd = appObj.joinedDate.trim();
     data.joinedDate = /^\d{4}-\d{2}-\d{2}$/.test(jd) ? jd : "";
   }
+  if (typeof appObj.baja === "boolean") {
+    data.baja = appObj.baja;
+  }
+  if (typeof appObj.bajaAt === "number" && appObj.bajaAt >= 0) {
+    data.bajaAt = appObj.bajaAt;
+  }
+  if (typeof appObj.docsPurgedAt === "number" && appObj.docsPurgedAt >= 0) {
+    data.docsPurgedAt = appObj.docsPurgedAt;
+  }
+  if (typeof appObj.docsPurgedReason === "string") {
+    data.docsPurgedReason = clip(appObj.docsPurgedReason, 40);
+  }
   if (typeof appObj.lastMsgAt === "number" && appObj.lastMsgAt > 0) {
     data.lastMsgAt = appObj.lastMsgAt;
   }
@@ -331,6 +367,10 @@ function docToApp(snap) {
     cred: Boolean(d.cred),
     credAt: Number(d.credAt) || 0,
     joinedDate: typeof d.joinedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.joinedDate) ? d.joinedDate : "",
+    baja: Boolean(d.baja),
+    bajaAt: Number(d.bajaAt) || 0,
+    docsPurgedAt: Number(d.docsPurgedAt) || 0,
+    docsPurgedReason: typeof d.docsPurgedReason === "string" ? d.docsPurgedReason : "",
     lastMsgAt: Number(d.lastMsgAt) || 0,
     lastMsgBy: d.lastMsgBy === "u" || d.lastMsgBy === "t" ? d.lastMsgBy : "",
     msgs: [],
@@ -403,7 +443,7 @@ let state = {
   applicantUser: null,
   staffUser: null,
   staffRole: { ...EMPTY_STAFF_ROLE },
-  convocatoria: { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE, agEnabled: false },
+  convocatoria: { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE, agEnabled: false, docRetentionDays: 0 },
 };
 
 let isStaffSigningIn = false;
@@ -610,6 +650,13 @@ export const SapevCloud = {
   getRole: () => state.staffRole,
   isReady: () => state.authReady,
   getConvocatoria: () => state.convocatoria,
+  getAppCheckStatus: () => ({ ...appCheckStatus }),
+  sensitiveDocKeys: [...SENSITIVE_DOC_KEYS],
+  hasPendingSensitiveDocs(appObj) {
+    if (!appObj || !appObj.f) return false;
+    const files = appObj.f.files && typeof appObj.f.files === "object" ? appObj.f.files : {};
+    return SENSITIVE_DOC_KEYS.some((k) => Boolean(files[k] || appObj.f[k]));
+  },
   defaultClosedMessage: DEFAULT_CLOSED_MESSAGE,
   resetContactEmail: RESET_CONTACT_EMAIL,
   adminKeyHash: ADMIN_KEY_HASH,
@@ -630,18 +677,22 @@ export const SapevCloud = {
       (snap) => {
         if (snap.exists()) {
           const d = snap.data() || {};
+          const rawRet = Number(d.docRetentionDays);
+          const docRetentionDays = Number.isInteger(rawRet) && rawRet >= 0 && rawRet <= 365 ? rawRet : 0;
           state.convocatoria = {
             applicationsOpen: d.applicationsOpen !== false,
             closedMessage: typeof d.closedMessage === "string" && d.closedMessage.trim()
               ? d.closedMessage.trim()
               : DEFAULT_CLOSED_MESSAGE,
             agEnabled: d.agEnabled === true,
+            docRetentionDays,
           };
         } else {
           state.convocatoria = {
             applicationsOpen: true,
             closedMessage: DEFAULT_CLOSED_MESSAGE,
             agEnabled: false,
+            docRetentionDays: 0,
           };
         }
         if (onUpdate) onUpdate(state.convocatoria);
@@ -652,21 +703,24 @@ export const SapevCloud = {
     );
   },
 
-  async setConvocatoria(applicationsOpen, closedMessageRaw, agEnabledOpt) {
+  async setConvocatoria(applicationsOpen, closedMessageRaw, agEnabledOpt, docRetentionDaysOpt) {
     if (!state.staffRole.isAdmin || !state.staffUser) {
       throw new Error("Solo el Administrador C1 puede abrir o cerrar las postulaciones.");
     }
     const msg = clip(String(closedMessageRaw || DEFAULT_CLOSED_MESSAGE).trim() || DEFAULT_CLOSED_MESSAGE, 1000);
     const agEnabled = agEnabledOpt === undefined ? state.convocatoria.agEnabled === true : Boolean(agEnabledOpt);
+    const rawRet = docRetentionDaysOpt === undefined ? Number(state.convocatoria.docRetentionDays ?? 0) : Number(docRetentionDaysOpt);
+    const docRetentionDays = Number.isFinite(rawRet) ? Math.min(365, Math.max(0, Math.round(rawRet))) : 0;
     const path = "config/convocatoria";
     try {
       await setDoc(doc(staffDb, "config", "convocatoria"), {
         applicationsOpen: Boolean(applicationsOpen),
         closedMessage: msg,
         agEnabled,
+        docRetentionDays,
         updatedAt: serverTimestamp(),
       });
-      state.convocatoria = { applicationsOpen: Boolean(applicationsOpen), closedMessage: msg, agEnabled };
+      state.convocatoria = { applicationsOpen: Boolean(applicationsOpen), closedMessage: msg, agEnabled, docRetentionDays };
       return state.convocatoria;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path, staffAuth);
@@ -1044,13 +1098,12 @@ export const SapevCloud = {
       if (appsSnap.size < 100 || roundDeleted === 0) break;
     }
 
-    // 2) Limpiar candados, verificaciones públicas, accesos y chats
+    // 2) Limpiar candados, verificaciones públicas, accesos y chats (audit_logs es inborrable y se preserva siempre)
     await drainCollection("application_locks", 200, () => { deletedLocks++; });
     await drainCollection("public_credentials", 200, () => { deletedPubCreds++; });
     await drainCollection("volunteer_access", 200, () => { deletedVolAccess++; });
     await drainCollection("volunteer_chat", 200, () => { deletedVolChat++; });
     await drainCollection("rh_chat", 200, () => { deletedChat++; });
-    await drainCollection("audit_logs", 200, () => { deletedAudit++; });
 
     // 3) Limpiar datos locales de prueba de este navegador
     try {
@@ -1062,8 +1115,8 @@ export const SapevCloud = {
       }
     } catch (_e) {}
 
-    // 4) Registrar un único evento inicial limpio
-    await this.addAuditLog(state.staffRole.staffCup || "C1-ADMIN", "-", "Inicio desde cero: datos de prueba eliminados");
+    // 4) Registrar evento en el historial inmutable de auditoría
+    await this.addAuditLog(state.staffRole.staffCup || "C1-ADMIN", "-", "Inicio desde cero: datos de prueba eliminados (auditoría preservada)");
 
     return { deletedApps, deletedLocks, deletedChat, deletedVolChat, deletedVolAccess, deletedPubCreds, deletedAudit, failedCount };
   },
@@ -1578,6 +1631,59 @@ export const SapevCloud = {
     }
   },
 
+  async purgeSensitiveDocs(code, appObj, reason = "retencion") {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede depurar DNIs y autorizaciones.");
+    }
+    if (!code || !appObj || !appObj.f) return { deletedFiles: 0, clearedKeys: [] };
+    const base = `applications/${code}/files`;
+    const filesObj = appObj.f.files && typeof appObj.f.files === "object" ? { ...appObj.f.files } : {};
+    const clearedKeys = [];
+    let deletedFiles = 0;
+
+    for (const k of SENSITIVE_DOC_KEYS) {
+      const meta = filesObj[k];
+      const fileId = (meta && typeof meta.fileId === "string" && meta.fileId) ? meta.fileId : `file_${k}`;
+      const hadKey = Boolean(meta || appObj.f[k]);
+      try {
+        const chSnap = await getDocs(query(collection(staffDb, `${base}/${fileId}/chunks`), limit(MAX_CHUNKS)));
+        for (const cd of chSnap.docs) {
+          await deleteDoc(cd.ref).catch(() => {});
+        }
+        await deleteDoc(doc(staffDb, base, fileId)).catch(() => {});
+        if (hadKey) deletedFiles++;
+      } catch (_e) {}
+      if (hadKey) {
+        clearedKeys.push(k);
+        delete filesObj[k];
+        appObj.f[k] = "";
+      }
+    }
+
+    const purgedAt = Date.now();
+    const safeReason = clip(String(reason || "retencion"), 40);
+    appObj.f.files = filesObj;
+    appObj.docsPurgedAt = purgedAt;
+    appObj.docsPurgedReason = safeReason;
+
+    await this.updateApplicationFields(code, appObj, ["f", "docsPurgedAt", "docsPurgedReason"], "staff");
+    return { deletedFiles, clearedKeys, purgedAt };
+  },
+
+  async revokeVolunteerAccess(appObj) {
+    if (!state.staffRole.isAdmin || !state.staffUser) {
+      throw new Error("Solo el Administrador C1 puede dar de baja voluntarios.");
+    }
+    if (!appObj || !appObj.code) throw new Error("Postulación inválida.");
+    appObj.baja = true;
+    appObj.bajaAt = Date.now();
+    appObj.cred = false;
+    await this.updateApplicationFields(appObj.code, appObj, ["baja", "bajaAt", "cred"], "staff");
+    await this.syncVolunteerAccess(appObj, false).catch(() => {});
+    await this.syncPublicCredential(appObj).catch(() => {});
+    return appObj;
+  },
+
   async addMessage(code, w, text, senderLabel, scope = "applicant") {
     const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
@@ -1762,7 +1868,7 @@ export const SapevCloud = {
     if (!state.staffRole.isStaff || !state.staffUser || !appObj || !appObj.code) return;
     const path = `public_credentials/${appObj.code}`;
     const fullName = clip(`${appObj.f?.nom || ""} ${appObj.f?.ape || ""}`.trim(), 240);
-    const isActive = appObj.res === "ap" && Boolean(appObj.cred);
+    const isActive = appObj.res === "ap" && Boolean(appObj.cred) && !appObj.baja;
     try {
       await setDoc(doc(staffDb, "public_credentials", appObj.code), {
         code: clip(appObj.code, 40),

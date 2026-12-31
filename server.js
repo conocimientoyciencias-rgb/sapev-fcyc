@@ -9,8 +9,25 @@ const HOST = "0.0.0.0";
 
 app.disable("x-powered-by");
 
-// Basic browser security headers (without X-Frame-Options so AI Studio preview iframe works)
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdnjs.cloudflare.com https://www.google.com https://www.recaptcha.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https://www.gstatic.com",
+  "connect-src 'self' blob: https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://www.google.com https://www.recaptcha.net",
+  "frame-src 'self' blob: https://www.google.com https://www.recaptcha.net https://*.firebaseapp.com",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "media-src 'self' data: blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
+// Browser security headers (without X-Frame-Options/frame-ancestors so AI Studio preview iframe works)
 app.use((_req, res, next) => {
+  res.setHeader("Content-Security-Policy", CSP_POLICY);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");

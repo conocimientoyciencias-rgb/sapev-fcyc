@@ -110,9 +110,10 @@ service cloud.firestore {
 
     function isValidConvocatoria(data) {
       return data.keys().hasAll(['applicationsOpen', 'closedMessage', 'updatedAt']) &&
-        data.keys().hasOnly(['applicationsOpen', 'closedMessage', 'updatedAt', 'agEnabled']) &&
+        data.keys().hasOnly(['applicationsOpen', 'closedMessage', 'updatedAt', 'agEnabled', 'docRetentionDays']) &&
         data.applicationsOpen is bool &&
         (!('agEnabled' in data) || data.agEnabled is bool) &&
+        (!('docRetentionDays' in data) || (data.docRetentionDays is int && data.docRetentionDays >= 0 && data.docRetentionDays <= 365)) &&
         isStrLen(data.closedMessage, 1000) &&
         data.updatedAt is timestamp;
     }
@@ -220,7 +221,7 @@ service cloud.firestore {
 
     function isValidApplication(data) {
       return data.keys().hasAll(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'joinedDate', 'lastMsgAt', 'lastMsgBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'ownerUid', 'ownerEmail', 'f', 'at', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'joinedDate', 'baja', 'bajaAt', 'docsPurgedAt', 'docsPurgedReason', 'lastMsgAt', 'lastMsgBy', 'createdAt', 'updatedAt']) &&
         isStrLen(data.code, 40) && data.code.matches('^SAPEV-[0-9]{4,10}$') &&
         isStrLen(data.ownerUid, 128) &&
         isStrLen(data.ownerEmail, 160) &&
@@ -237,6 +238,10 @@ service cloud.firestore {
         data.cred is bool &&
         data.credAt is number &&
         (!('joinedDate' in data) || (data.joinedDate is string && data.joinedDate.size() <= 10 && data.joinedDate.matches('^$|^\\d{4}-\\d{2}-\\d{2}$'))) &&
+        (!('baja' in data) || data.baja is bool) &&
+        (!('bajaAt' in data) || data.bajaAt is number) &&
+        (!('docsPurgedAt' in data) || data.docsPurgedAt is number) &&
+        (!('docsPurgedReason' in data) || isStrLen(data.docsPurgedReason, 40)) &&
         (!('lastMsgAt' in data) || data.lastMsgAt is number) &&
         (!('lastMsgBy' in data) || data.lastMsgBy in ['', 'u', 't']) &&
         data.createdAt is timestamp &&
@@ -1016,7 +1021,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'joinedDate', 'ownerUid', 'ownerEmail', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['f', 'res', 'et', 'cat', 'cup', 'cargos', 'rot', 'qrUrl', 'qrImg', 'cred', 'credAt', 'joinedDate', 'baja', 'bajaAt', 'docsPurgedAt', 'docsPurgedReason', 'ownerUid', 'ownerEmail', 'lastMsgAt', 'lastMsgBy', 'updatedAt'])
           ) ||
           (
             isStaff() &&
@@ -1189,14 +1194,16 @@ service cloud.firestore {
           (fileId != 'file_faut' || incoming().type in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']) &&
           incoming().uploadedByUid == request.auth.uid &&
           incoming().createdAt == request.time &&
-          canAccessApp(appId);
+          canAccessApp(appId) &&
+          (!(fileId in ['file_fdoc', 'file_fdoc2', 'file_faut', 'file_ftdoc', 'file_ftdoc2']) || (parentApp(appId).res != 're' && parentApp(appId).get('baja', false) != true));
         allow update: if isStaff() &&
           isValidId(appId) &&
           isValidId(fileId) &&
           isValidFileMeta(incoming()) &&
           incoming().uploadedByUid == request.auth.uid &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid']) &&
+          (!(fileId in ['file_fdoc', 'file_fdoc2', 'file_faut', 'file_ftdoc', 'file_ftdoc2']) || (exists(/databases/$(database)/documents/applications/$(appId)) && parentApp(appId).res != 're' && parentApp(appId).get('baja', false) != true));
         allow delete: if isStaff() && isValidId(appId) && isValidId(fileId);
 
         match /chunks/{chunkId} {
@@ -1235,7 +1242,7 @@ service cloud.firestore {
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isAdmin() && isValidId(logId);
+      allow delete: if false;
     }
   }
 }

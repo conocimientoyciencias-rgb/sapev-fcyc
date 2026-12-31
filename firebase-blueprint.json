@@ -7,6 +7,8 @@
       "properties": {
         "applicationsOpen": { "type": "boolean" },
         "closedMessage": { "type": "string", "maxLength": 1000 },
+        "agEnabled": { "type": "boolean" },
+        "docRetentionDays": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["applicationsOpen", "closedMessage", "updatedAt"]
@@ -83,6 +85,10 @@
         "cred": { "type": "boolean" },
         "credAt": { "type": "number" },
         "joinedDate": { "type": "string", "maxLength": 10, "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$" },
+        "baja": { "type": "boolean" },
+        "bajaAt": { "type": "number" },
+        "docsPurgedAt": { "type": "number" },
+        "docsPurgedReason": { "type": "string", "maxLength": 40 },
         "lastMsgAt": { "type": "number" },
         "lastMsgBy": { "type": "string", "enum": ["", "u", "t"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -243,7 +249,7 @@
     },
     "AuditLog": {
       "title": "AuditLog",
-      "description": "Immutable HR action audit entry.",
+      "description": "Strictly append-only HR action audit entry (updates and deletions forbidden for all roles including C1 Admin).",
       "type": "object",
       "properties": {
         "at": { "type": "number" },
