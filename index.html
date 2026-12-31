@@ -729,7 +729,7 @@ render();
 </script>
 <script>render(true);</script>
 <script src="./sapev-portal.js?v=10"></script>
-<script type="module" src="./sapev-firebase.js?v=29" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=31" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -853,10 +853,24 @@ render();
   let localDelConfirmCode = "";
   let bajaConfirmCode = "";
   let retentionSweepDone = false;
-  let convocatoria = { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MSG, agEnabled: false, docRetentionDays: 0 };
+  let convocatoria = {
+    applicationsOpen: true,
+    closedMessage: DEFAULT_CLOSED_MSG,
+    agEnabled: false,
+    docRetentionDays: 0,
+    startDate: "",
+    startTime: "",
+    endDate: "",
+    endTime: "",
+    startAtMs: 0,
+    endAtMs: 0,
+  };
   let convLoaded = false;
   let convMsgDraft = "";
   let convMsgDirty = false;
+  let convSchedDirty = false;
+  let convSchedDraft = { startDate: "", startTime: "", endDate: "", endTime: "" };
+  let lastConvTickState = "";
 
   const EMOJIS = ["😊","👍","👏","🎉","❤️","🙌","💡","🔬","📚","🌱","✨","🤝","🔥","✅","📌","💬","🚀","⭐","😄","🙏"];
   const fmtTime = (d) => new Date(d).toLocaleString("es-AR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -1857,9 +1871,25 @@ render();
     render(true);
   };
 
-  window.cloudSignOutStaff = async () => {
+  const STAFF_IDLE_MS = 15 * 60 * 1000;
+  const STAFF_IDLE_WARN_MS = 13 * 60 * 1000;
+  let staffLastActiveAt = Date.now();
+  let staffIdleWarned = false;
+  let staffIdleTimer = null;
+
+  const clearStaffMemory = () => {
+    staffApps = [];
+    staffDetailCache = {};
+    remoteChat = [];
+    remoteVolChat = [];
+    remoteVolChatStaff = [];
+    remoteAudit = [];
+    if (Array.isArray(DB.apps)) DB.apps = [];
+  };
+
+  window.cloudSignOutStaff = async (idleReason = "") => {
     if (!cloud) return;
-    staffMsg = "";
+    staffMsg = idleReason ? String(idleReason) : "";
     staffErr = "";
     delConfirmKey = "";
     resetConfirmCode = "";
@@ -1893,15 +1923,58 @@ render();
     staffDraftLabel = "";
     staffLoginCup = "";
     staffLoginMode = "rh";
+    staffIdleWarned = false;
     revokePreviewUrl();
     revokeAutUrl();
     if (staffRole && staffRole.isStaff && typeof cloud.addAuditLog === "function") {
-      await cloud.addAuditLog(staffRole.cup || (V.who && V.who.cup) || "RR. HH.", "-", "Cerró sesión en el panel de RR. HH.").catch(() => {});
+      const logMsg = idleReason ? "Sesión cerrada automáticamente por inactividad (15 min)" : "Cerró sesión en el panel de RR. HH.";
+      await cloud.addAuditLog(staffRole.cup || (V.who && V.who.cup) || "RR. HH.", "-", logMsg).catch(() => {});
     }
     if (window.SapevPortal) window.SapevPortal.resetState();
+    clearStaffMemory();
     await cloud.signOutStaff();
     render(true);
   };
+
+  const touchStaffActivity = () => {
+    const now = Date.now();
+    if (now - staffLastActiveAt > 1000) {
+      staffLastActiveAt = now;
+      if (staffIdleWarned) staffIdleWarned = false;
+    }
+  };
+  ["pointerdown", "keydown", "scroll", "touchstart"].forEach((ev) => {
+    window.addEventListener(ev, touchStaffActivity, { passive: true });
+  });
+  window.addEventListener("beforeunload", () => {
+    revokePreviewUrl();
+    revokeAutUrl();
+  });
+  if (staffIdleTimer) clearInterval(staffIdleTimer);
+  staffIdleTimer = setInterval(() => {
+    // Actualizar en vivo el estado de la convocatoria cuando cruza la fecha/hora programada.
+    if (convLoaded && (convocatoria.startAtMs || convocatoria.endAtMs)) {
+      const nextCode = getConvStatusUi(convocatoria, Date.now()).code;
+      if (lastConvTickState && nextCode !== lastConvTickState) {
+        lastConvTickState = nextCode;
+        if (V.tab === "form" || V.tab === "rh") render(true);
+      } else {
+        lastConvTickState = nextCode;
+      }
+    }
+    if (!staffUser || !staffRole || !staffRole.isStaff) {
+      staffLastActiveAt = Date.now();
+      staffIdleWarned = false;
+      return;
+    }
+    const idleFor = Date.now() - staffLastActiveAt;
+    if (idleFor >= STAFF_IDLE_MS) {
+      window.cloudSignOutStaff("Sesión cerrada automáticamente por seguridad tras 15 minutos de inactividad.");
+    } else if (idleFor >= STAFF_IDLE_WARN_MS && !staffIdleWarned) {
+      staffIdleWarned = true;
+      showToast("Tu sesión de RR. HH. se cerrará en 2 minutos por inactividad.", "err");
+    }
+  }, 15000);
 
   window.cloudSignOut = async () => {
     if (V.tab === "rh") return window.cloudSignOutStaff();
@@ -3249,6 +3322,130 @@ render();
     }
   };
 
+  const fmtConvAr = (ms) => {
+    if (!ms || !Number.isFinite(ms)) return "";
+    try {
+      return new Date(ms).toLocaleString("es-AR", {
+        timeZone: "America/Argentina/Buenos_Aires",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+    } catch (_e) {
+      return new Date(ms).toISOString();
+    }
+  };
+  const parseConvArMs = (dateStr, timeStr, fallbackTime) => {
+    const d = String(dateStr || "").trim();
+    if (!d) return 0;
+    const t = String(timeStr || "").trim() || fallbackTime;
+    const ms = Date.parse(`${d}T${t}:00-03:00`);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  const getConvStatusUi = (conv, nowMs = Date.now()) => {
+    if (cloud && typeof cloud.computeConvocatoriaStatus === "function") {
+      return cloud.computeConvocatoriaStatus(conv, nowMs);
+    }
+    if (!conv || conv.applicationsOpen === false) {
+      return { open: false, code: "manual_closed", startAtMs: 0, endAtMs: 0, message: conv?.closedMessage || DEFAULT_CLOSED_MSG };
+    }
+    const startAtMs = Number(conv.startAtMs) || (conv.startDate ? parseConvArMs(conv.startDate, conv.startTime, "00:00") : 0);
+    const endAtMs = Number(conv.endAtMs) || (conv.endDate ? parseConvArMs(conv.endDate, conv.endTime, "23:59") : 0);
+    if (startAtMs > 0 && nowMs < startAtMs) {
+      return { open: false, code: "before_start", startAtMs, endAtMs, message: conv.closedMessage || DEFAULT_CLOSED_MSG };
+    }
+    if (endAtMs > 0 && nowMs > endAtMs) {
+      return { open: false, code: "after_end", startAtMs, endAtMs, message: conv.closedMessage || DEFAULT_CLOSED_MSG };
+    }
+    return { open: true, code: "open", startAtMs, endAtMs, message: "" };
+  };
+
+  window.__setConvSched = (key, val) => {
+    if (!convSchedDirty) {
+      convSchedDraft = {
+        startDate: convocatoria.startDate || "",
+        startTime: convocatoria.startTime || "",
+        endDate: convocatoria.endDate || "",
+        endTime: convocatoria.endTime || "",
+      };
+    }
+    convSchedDraft[key] = String(val || "").trim();
+    convSchedDirty = true;
+  };
+
+  window.saveConvocatoriaSchedule = async () => {
+    if (!cloud || !staffRole.isAdmin) return;
+    const startDate = ($("conv_start_date")?.value || (convSchedDirty ? convSchedDraft.startDate : convocatoria.startDate) || "").trim();
+    const startTime = ($("conv_start_time")?.value || (convSchedDirty ? convSchedDraft.startTime : convocatoria.startTime) || "").trim();
+    const endDate = ($("conv_end_date")?.value || (convSchedDirty ? convSchedDraft.endDate : convocatoria.endDate) || "").trim();
+    const endTime = ($("conv_end_time")?.value || (convSchedDirty ? convSchedDraft.endTime : convocatoria.endTime) || "").trim();
+    const msg = (convMsgDirty ? convMsgDraft : ($("conv_msg")?.value || convocatoria.closedMessage || DEFAULT_CLOSED_MSG)).trim() || DEFAULT_CLOSED_MSG;
+    cloudBusy = true;
+    staffErr = "";
+    staffMsg = "";
+    render(true);
+    try {
+      const saved = await cloud.setConvocatoria(
+        convocatoria.applicationsOpen !== false,
+        msg,
+        convocatoria.agEnabled === true,
+        Number(convocatoria.docRetentionDays ?? 0),
+        { startDate, startTime, endDate, endTime }
+      );
+      convocatoria = saved;
+      convSchedDirty = false;
+      convSchedDraft = {
+        startDate: saved.startDate || "",
+        startTime: saved.startTime || "",
+        endDate: saved.endDate || "",
+        endTime: saved.endTime || "",
+      };
+      const parts = [];
+      if (saved.startAtMs) parts.push("inicio " + fmtConvAr(saved.startAtMs));
+      if (saved.endAtMs) parts.push("cierre " + fmtConvAr(saved.endAtMs));
+      await cloud.addAuditLog(V.who.cup, "-", parts.length ? `Programó fechas de postulación (${parts.join(" · ")} ARG)` : "Quitó la programación de fechas de postulación");
+      staffMsg = parts.length
+        ? `Programación guardada (hora Argentina): ${parts.join(" · ")}.`
+        : "Programación eliminada: la convocatoria ahora depende solo del botón manual.";
+    } catch (e) {
+      staffErr = e instanceof Error ? e.message : "No se pudo guardar la programación de fechas.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
+  window.clearConvocatoriaSchedule = async () => {
+    if (!cloud || !staffRole.isAdmin) return;
+    const msg = (convMsgDirty ? convMsgDraft : ($("conv_msg")?.value || convocatoria.closedMessage || DEFAULT_CLOSED_MSG)).trim() || DEFAULT_CLOSED_MSG;
+    cloudBusy = true;
+    staffErr = "";
+    staffMsg = "";
+    render(true);
+    try {
+      const saved = await cloud.setConvocatoria(
+        convocatoria.applicationsOpen !== false,
+        msg,
+        convocatoria.agEnabled === true,
+        Number(convocatoria.docRetentionDays ?? 0),
+        { startDate: "", startTime: "", endDate: "", endTime: "" }
+      );
+      convocatoria = saved;
+      convSchedDirty = false;
+      convSchedDraft = { startDate: "", startTime: "", endDate: "", endTime: "" };
+      await cloud.addAuditLog(V.who.cup, "-", "Quitó la programación de fechas de postulación");
+      staffMsg = "Programación eliminada: la convocatoria ahora depende solo del botón manual.";
+    } catch (e) {
+      staffErr = e instanceof Error ? e.message : "No se pudo quitar la programación.";
+    } finally {
+      cloudBusy = false;
+      render(true);
+    }
+  };
+
   const convocatoriaPanel = () => {
     const isOpen = convocatoria.applicationsOpen !== false;
     const agOpen = convocatoria.agEnabled === true;
@@ -3256,12 +3453,43 @@ render();
     const pendingPurge = (staffApps || []).filter((x) => (x.res === "re" || x.baja) && hasSensitiveDocsUi(x)).length;
     const ac = cloud && typeof cloud.getAppCheckStatus === "function" ? cloud.getAppCheckStatus() : { configured: false, active: false, provider: "none" };
     const msgVal = convMsgDirty ? convMsgDraft : (convocatoria.closedMessage || DEFAULT_CLOSED_MSG);
+    const st = getConvStatusUi(convocatoria, Date.now());
+    const sDate = convSchedDirty ? convSchedDraft.startDate : (convocatoria.startDate || "");
+    const sTime = convSchedDirty ? convSchedDraft.startTime : (convocatoria.startTime || "");
+    const eDate = convSchedDirty ? convSchedDraft.endDate : (convocatoria.endDate || "");
+    const eTime = convSchedDirty ? convSchedDraft.endTime : (convocatoria.endTime || "");
+    const hasSched = Boolean(convocatoria.startAtMs || convocatoria.endAtMs);
+    let badgeBg = st.open ? "#e3f6ec" : "#fde8e8";
+    let badgeCol = st.open ? "#0a5a3a" : "#9b1c1c";
+    let badgeTxt = st.open ? "✓ Recibiendo postulaciones" : "✕ Postulaciones cerradas";
+    if (st.code === "before_start") {
+      badgeBg = "#fef3c7";
+      badgeCol = "#92400e";
+      badgeTxt = `◷ Programada · abre ${fmtConvAr(st.startAtMs)} (ARG)`;
+    } else if (st.code === "after_end") {
+      badgeTxt = `✕ Finalizó el ${fmtConvAr(st.endAtMs)} (ARG)`;
+    }
     return `<div class="card">
       <h3 style="margin-top:0">Estado de convocatorias</h3>
-      <p>Estado actual: <span class="pill" style="background:${isOpen ? "#e3f6ec" : "#fde8e8"};color:${isOpen ? "#0a5a3a" : "#9b1c1c"}">${isOpen ? "✓ Recibiendo postulaciones" : "✕ Postulaciones cerradas"}</span></p>
+      <p>Estado actual: <span class="pill" style="background:${badgeBg};color:${badgeCol}">${esc(badgeTxt)}</span></p>
       <div class="row" style="justify-content:flex-start;margin-top:8px">
         <button class="btn ${isOpen ? "v" : "l"}" onclick="setConvocatoriaOpen(1)" ${cloudBusy || isOpen ? "disabled" : ""}>Recibir Postulaciones</button>
         <button class="btn ${!isOpen ? "r" : "l"}" onclick="setConvocatoriaOpen(0)" ${cloudBusy || !isOpen ? "disabled" : ""}>No Recibir Postulaciones</button>
+      </div>
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--bd)">
+        <p style="margin:0 0 6px"><b>Programación automática de apertura y cierre</b> <span class="hint">(Horario de Argentina, UTC-3)</span></p>
+        <p class="hint" style="margin:0 0 8px">Podés definir cuándo se abren y cierran automáticamente las postulaciones. El servidor de Firestore también bloquea envíos fuera de este horario. El botón manual <b>«No Recibir Postulaciones»</b> siempre cierra de inmediato.</p>
+        <div class="g">
+          <div><label for="conv_start_date">Fecha de inicio</label><input id="conv_start_date" type="date" value="${esc(sDate)}" oninput="window.__setConvSched('startDate',this.value)"></div>
+          <div><label for="conv_start_time">Hora de inicio</label><input id="conv_start_time" type="time" value="${esc(sTime)}" oninput="window.__setConvSched('startTime',this.value)"></div>
+          <div><label for="conv_end_date">Fecha de finalización</label><input id="conv_end_date" type="date" value="${esc(eDate)}" oninput="window.__setConvSched('endDate',this.value)"></div>
+          <div><label for="conv_end_time">Hora de finalización</label><input id="conv_end_time" type="time" value="${esc(eTime)}" oninput="window.__setConvSched('endTime',this.value)"></div>
+        </div>
+        <div class="row" style="justify-content:flex-start;margin-top:10px;gap:8px">
+          <button type="button" class="btn v" onclick="saveConvocatoriaSchedule()" ${cloudBusy ? "disabled" : ""}>Guardar programación</button>
+          <button type="button" class="btn l" onclick="clearConvocatoriaSchedule()" ${cloudBusy || (!hasSched && !sDate && !eDate && !sTime && !eTime) ? "disabled" : ""}>Quitar programación</button>
+        </div>
+        ${hasSched ? `<p class="hint" style="margin:8px 0 0">Programación activa:${convocatoria.startAtMs ? ` <b>Inicio:</b> ${esc(fmtConvAr(convocatoria.startAtMs))}` : ""}${convocatoria.startAtMs && convocatoria.endAtMs ? " · " : ""}${convocatoria.endAtMs ? ` <b>Finalización:</b> ${esc(fmtConvAr(convocatoria.endAtMs))}` : ""} (hora Argentina).</p>` : `<p class="hint" style="margin:8px 0 0">Sin fechas programadas: la convocatoria abre y cierra solo con los botones manuales.</p>`}
       </div>
       <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--bd)">
         <p style="margin:0 0 6px"><b>Ayudante General</b> (16 a 19 años · solo Argentina): <span class="pill" style="background:${agOpen ? "#e3f6ec" : "#fde8e8"};color:${agOpen ? "#0a5a3a" : "#9b1c1c"}">${agOpen ? "✓ Habilitado" : "✕ Deshabilitado por el momento"}</span></p>
@@ -3613,10 +3841,19 @@ render();
       }
     }
     if (V.tab === "form" && $("app")) {
+      const convSt = getConvStatusUi(convocatoria, Date.now());
       if (!convLoaded && !cloudError) {
         $("app").innerHTML = `<h2>Postularme</h2><div class="card"><p class="hint">Verificando si la convocatoria está abierta...</p></div>`;
-      } else if (convocatoria.applicationsOpen === false) {
-        $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">Postulaciones cerradas</h3><p style="font-size:16px;line-height:1.55">${esc(convocatoria.closedMessage || DEFAULT_CLOSED_MSG)}</p><div class="ok-b">Si ya enviaste una postulación anteriormente, podés consultarla desde la pestaña <b>«Seguir mi postulación»</b>.</div></div>`;
+      } else if (!convSt.open) {
+        const heading = convSt.code === "before_start"
+          ? "Postulaciones próximamente"
+          : (convSt.code === "after_end" ? "Postulaciones finalizadas" : "Postulaciones cerradas");
+        const schedInfo = convSt.code === "before_start"
+          ? `<div class="ok-b" style="margin-bottom:10px"><b>Apertura programada:</b> ${esc(fmtConvAr(convSt.startAtMs))} (hora Argentina, UTC-3)${convSt.endAtMs ? `<br><b>Cierre programado:</b> ${esc(fmtConvAr(convSt.endAtMs))} (hora Argentina, UTC-3)` : ""}</div>`
+          : (convSt.code === "after_end"
+            ? `<div class="err" style="margin-bottom:10px"><b>Período finalizado el:</b> ${esc(fmtConvAr(convSt.endAtMs))} (hora Argentina, UTC-3)</div>`
+            : "");
+        $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">${heading}</h3>${schedInfo}<p style="font-size:16px;line-height:1.55">${esc(convocatoria.closedMessage || DEFAULT_CLOSED_MSG)}</p><div class="ok-b">Si ya enviaste una postulación anteriormente, podés consultarla desde la pestaña <b>«Seguir mi postulación»</b>.</div></div>`;
       } else if (applicantUser && ownApps.length > 0) {
         const ex = ownApps[0];
         $("app").innerHTML = `<h2>Postularme</h2><div class="card"><h3 style="margin-top:0">Ya tenés una postulación registrada</h3><p style="font-size:16px;line-height:1.55">Tu cuenta <b>${esc(applicantUser.email || "")}</b> ya tiene la postulación <b>${esc(ex.code)}</b> registrada. Para evitar duplicados, solo se permite una postulación por persona y por cuenta.</p><div class="row" style="justify-content:flex-start"><button class="btn v" data-code="${esc(ex.code)}" onclick="V.code=this.dataset.code;V.tab='seg';V.err='';applicantErr='';render()">Ver mi postulación / Mi cuenta</button></div></div>`;
@@ -3735,9 +3972,29 @@ render();
     }, 3500);
     if (typeof cloud.subscribeConvocatoria === "function") {
       cloud.subscribeConvocatoria((cfgState) => {
-        convocatoria = cfgState || { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MSG, agEnabled: false, docRetentionDays: 0 };
+        convocatoria = cfgState || {
+          applicationsOpen: true,
+          closedMessage: DEFAULT_CLOSED_MSG,
+          agEnabled: false,
+          docRetentionDays: 0,
+          startDate: "",
+          startTime: "",
+          endDate: "",
+          endTime: "",
+          startAtMs: 0,
+          endAtMs: 0,
+        };
         window.__agEnabled = convocatoria.agEnabled === true;
         if (!convMsgDirty) convMsgDraft = convocatoria.closedMessage || DEFAULT_CLOSED_MSG;
+        if (!convSchedDirty) {
+          convSchedDraft = {
+            startDate: convocatoria.startDate || "",
+            startTime: convocatoria.startTime || "",
+            endDate: convocatoria.endDate || "",
+            endTime: convocatoria.endTime || "",
+          };
+        }
+        lastConvTickState = getConvStatusUi(convocatoria, Date.now()).code;
         convLoaded = true;
         if (!isTyping()) render(true);
       });

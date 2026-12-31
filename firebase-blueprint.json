@@ -9,6 +9,12 @@
         "closedMessage": { "type": "string", "maxLength": 1000 },
         "agEnabled": { "type": "boolean" },
         "docRetentionDays": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 10, "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$" },
+        "startTime": { "type": "string", "maxLength": 5, "pattern": "^$|^[0-2][0-9]:[0-5][0-9]$" },
+        "endDate": { "type": "string", "maxLength": 10, "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$" },
+        "endTime": { "type": "string", "maxLength": 5, "pattern": "^$|^[0-2][0-9]:[0-5][0-9]$" },
+        "startAtMs": { "type": "number" },
+        "endAtMs": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["applicationsOpen", "closedMessage", "updatedAt"]

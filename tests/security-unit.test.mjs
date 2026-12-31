@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const root = process.cwd();
+const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
+
+const indexHtml = read("index.html");
+const fbJs = read("sapev-firebase.js");
+const serverJs = read("server.js");
+const fsRules = read("firestore.rules");
+const stRules = read("storage.rules");
+
+// 1. Zero client-side admin hash / self-bootstrap
+for (const banned of ["ADMIN_KEY_HASH", "verifyAdminKey", "checkAdminKeyHash", "ensureAdminBootstrap", "c942d5f599"]) {
+  assert.ok(!fbJs.includes(banned), `sapev-firebase.js must not contain ${banned}`);
+  assert.ok(!indexHtml.includes(banned), `index.html must not contain ${banned}`);
+}
+
+// 2. Server-side re-authentication & no client admin auto-creation
+assert.ok(fbJs.includes("reauthenticateWithCredential"), "reauthenticateAdmin must use Firebase Auth server re-authentication");
+assert.ok(!/createUserWithEmailAndPassword\([^)]*ADMIN_AUTH_EMAIL/.test(fbJs), "Must not create admin account from client");
+
+// 3. No privacy policy (Ley 25.326) leftovers
+assert.ok(!/privModal|data-open-priv|Política de Privacidad|25\.326/i.test(indexHtml), "Privacy policy references must stay removed");
+
+// 4. Local sensitive persistence disabled
+assert.ok(/save\s*=\s*\(\)\s*=>\s*\{\s*return false\s*;?\s*\}/.test(indexHtml), "save() must remain a no-op");
+assert.ok(/fput\s*=\s*async\s*\(\)\s*=>\s*undefined/.test(indexHtml), "fput() must remain a no-op");
+assert.ok(fbJs.includes('deleteDatabase("sapev-files")') && fbJs.includes('deleteDatabase("sapev_files")'), "Wipe must delete both IndexedDB names");
+
+// 5. Idle timeout & memory wipe present
+assert.ok(indexHtml.includes("STAFF_IDLE_MS") && indexHtml.includes("clearStaffMemory"), "Staff idle timeout and memory wipe must be wired");
+
+// 6. Auxiliary modules clean of local persistence / unsafe sinks
+for (const mod of ["sapev-portal.js", "sapev-geo.js", "sapev-flags.js", "sw.js", "server.js"]) {
+  const src = read(mod);
+  for (const sink of ["localStorage", "sessionStorage", "indexedDB", "document.write", "eval(", "new Function"]) {
+    assert.ok(!src.includes(sink), `${mod} must not use ${sink}`);
+  }
+}
+
+// 7. Server security headers configured
+for (const header of [
+  "Strict-Transport-Security",
+  "Content-Security-Policy",
+  "X-Content-Type-Options",
+  "Referrer-Policy",
+  "Permissions-Policy",
+  "Cross-Origin-Opener-Policy",
+  "Cross-Origin-Resource-Policy",
+  "X-Permitted-Cross-Domain-Policies",
+  "no-store",
+]) {
+  assert.ok(serverJs.includes(header), `server.js must configure ${header}`);
+}
+
+// 8. Firestore & Storage rules structural invariants
+assert.ok(fsRules.includes("match /{document=**} {\n      allow read, write: if false;"), "firestore.rules must deny all by default");
+assert.ok(/match \/config\/admin_lock \{[\s\S]*?allow list, create, update, delete: if false;/.test(fsRules), "config/admin_lock must block all writes");
+assert.ok(/match \/admins\/\{uid\} \{[\s\S]*?allow create: if isAdmin\(\)/.test(fsRules), "admins/{uid} create must require isAdmin()");
+assert.ok(/match \/audit_logs\/\{logId\} \{[\s\S]*?allow update: if false;[\s\S]*?allow delete: if false;/.test(fsRules), "audit_logs must be immutable");
+assert.ok(/match \/history\/\{histId\} \{[\s\S]*?allow update: if false;/.test(fsRules), "history must forbid updates");
+assert.ok(/match \/merit_points\/\{pointId\} \{[\s\S]*?allow delete: if isAdmin\(\)/.test(fsRules), "merit_points delete must require isAdmin()");
+assert.ok(stRules.includes("allow read, write: if false;"), "storage.rules must deny all by default");
+assert.ok(stRules.includes("allow list: if false;"), "storage.rules must forbid listing files");
+assert.ok(stRules.includes("ai-studio-sapevfcyc-e4240e40-82d4-41fa-9eda-39fb455c3330"), "storage.rules must reference the named Firestore database");
+assert.ok(stRules.includes("isMinorSensitiveFile"), "storage.rules must protect minor-sensitive documents");
+
+// 9. File integrity (SHA-256) and gated Storage support
+assert.ok(fbJs.includes("sha256BufferHex") && fbJs.includes("meta.sha256"), "File uploads/downloads must verify SHA-256 integrity");
+assert.ok(fbJs.includes("cfg.storageEnabled === true"), "Storage migration must be gated by storageEnabled config flag");
+
+console.log("ALL_SECURITY_UNIT_TESTS_PASSED (9/9)");

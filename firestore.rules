@@ -119,8 +119,17 @@ service cloud.firestore {
 
     // ---- Validation Blueprints ----
     function isConvocatoriaOpen() {
-      return !exists(/databases/$(database)/documents/config/convocatoria) ||
-        get(/databases/$(database)/documents/config/convocatoria).data.applicationsOpen == true;
+      return !exists(/databases/$(database)/documents/config/convocatoria) || (
+        get(/databases/$(database)/documents/config/convocatoria).data.applicationsOpen == true &&
+        (
+          get(/databases/$(database)/documents/config/convocatoria).data.get('startAtMs', 0) == 0 ||
+          request.time.toMillis() >= get(/databases/$(database)/documents/config/convocatoria).data.get('startAtMs', 0)
+        ) &&
+        (
+          get(/databases/$(database)/documents/config/convocatoria).data.get('endAtMs', 0) == 0 ||
+          request.time.toMillis() <= get(/databases/$(database)/documents/config/convocatoria).data.get('endAtMs', 0)
+        )
+      );
     }
 
     function isAgEnabled() {
@@ -128,21 +137,29 @@ service cloud.firestore {
         get(/databases/$(database)/documents/config/convocatoria).data.get('agEnabled', false) == true;
     }
 
+    function isOptTimeStr(data, key) {
+      return !(key in data) || (data[key] is string && data[key].size() <= 5 && data[key].matches('^$|^([01][0-9]|2[0-3]):[0-5][0-9]$'));
+    }
+
+    function isOptDateStr(data, key) {
+      return !(key in data) || (data[key] is string && data[key].size() <= 10 && data[key].matches('^$|^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
     function isValidConvocatoria(data) {
       return data.keys().hasAll(['applicationsOpen', 'closedMessage', 'updatedAt']) &&
-        data.keys().hasOnly(['applicationsOpen', 'closedMessage', 'updatedAt', 'agEnabled', 'docRetentionDays']) &&
+        data.keys().hasOnly(['applicationsOpen', 'closedMessage', 'updatedAt', 'agEnabled', 'docRetentionDays', 'startDate', 'startTime', 'endDate', 'endTime', 'startAtMs', 'endAtMs']) &&
         data.applicationsOpen is bool &&
         (!('agEnabled' in data) || data.agEnabled is bool) &&
         (!('docRetentionDays' in data) || (data.docRetentionDays is int && data.docRetentionDays >= 0 && data.docRetentionDays <= 365)) &&
+        isOptDateStr(data, 'startDate') &&
+        isOptTimeStr(data, 'startTime') &&
+        isOptDateStr(data, 'endDate') &&
+        isOptTimeStr(data, 'endTime') &&
+        (!('startAtMs' in data) || (data.startAtMs is number && data.startAtMs >= 0 && data.startAtMs <= 4102444800000)) &&
+        (!('endAtMs' in data) || (data.endAtMs is number && data.endAtMs >= 0 && data.endAtMs <= 4102444800000)) &&
+        (data.get('startAtMs', 0) == 0 || data.get('endAtMs', 0) == 0 || data.get('endAtMs', 0) > data.get('startAtMs', 0)) &&
         isStrLen(data.closedMessage, 1000) &&
         data.updatedAt is timestamp;
-    }
-
-    function isValidAdminLock(data) {
-      return data.keys().hasAll(['ownerUid', 'createdAt']) &&
-        data.keys().hasOnly(['ownerUid', 'createdAt']) &&
-        isValidId(data.ownerUid) &&
-        data.createdAt is timestamp;
     }
 
     function isValidApplicationLock(data) {
@@ -406,11 +423,14 @@ service cloud.firestore {
 
     function isValidFileMeta(data) {
       return data.keys().hasAll(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
-        data.keys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'type', 'size', 'chunkCount', 'uploadedByUid', 'createdAt', 'storageBackend', 'storagePath', 'sha256']) &&
         isStrLen(data.name, 240) && data.name.size() >= 1 &&
         isSafeUploadMime(data.type) &&
         data.size is number && data.size >= 0 && data.size <= 2621440 &&
-        data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 8 &&
+        data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 8 &&
+        (!('storageBackend' in data) || data.storageBackend in ['firestore', 'storage']) &&
+        (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300 && data.storagePath.matches('^applications/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+$'))) &&
+        (!('sha256' in data) || (data.sha256 is string && data.sha256.matches('^[a-f0-9]{64}$'))) &&
         isStrLen(data.uploadedByUid, 128) &&
         data.createdAt is timestamp;
     }
@@ -1101,7 +1121,8 @@ service cloud.firestore {
           incoming().actorUid == request.auth.uid &&
           incoming().createdAt == request.time &&
           canAccessApp(appId);
-        allow update, delete: if isAdmin() && isValidId(appId) && isValidId(histId);
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(appId) && isValidId(histId);
       }
 
       match /sanctions/{sanId} {

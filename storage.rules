@@ -1,0 +1,94 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Denegar todo por defecto.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function db() {
+      return /databases/ai-studio-sapevfcyc-e4240e40-82d4-41fa-9eda-39fb455c3330/documents;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && firestore.exists(db() + /admins/$(request.auth.uid));
+    }
+
+    function isStaff() {
+      return isAdmin() || (
+        isSignedIn() &&
+        firestore.exists(db() + /staff_uids/$(request.auth.uid)) &&
+        firestore.get(db() + /staff_uids/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function appExists(appId) {
+      return firestore.exists(db() + /applications/$(appId));
+    }
+
+    function appData(appId) {
+      return firestore.get(db() + /applications/$(appId)).data;
+    }
+
+    function isAppOwner(appId) {
+      return isSignedIn() && appExists(appId) && (
+        (appData(appId).ownerUid is string && appData(appId).ownerUid != '' && appData(appId).ownerUid == request.auth.uid) ||
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email is string &&
+         appData(appId).ownerEmail is string &&
+         appData(appId).ownerEmail != '' &&
+         appData(appId).ownerEmail == request.auth.token.email.lower())
+      );
+    }
+
+    function isMinorSensitiveFile(fileId) {
+      return fileId in ['file_faut', 'file_ftdoc', 'file_ftdoc2'];
+    }
+
+    function isSensitiveDocFile(fileId) {
+      return fileId in ['file_fdoc', 'file_fdoc2', 'file_faut', 'file_ftdoc', 'file_ftdoc2'];
+    }
+
+    function canReadFile(appId, fileId) {
+      return isAdmin() || isAppOwner(appId) || (isStaff() && !isMinorSensitiveFile(fileId));
+    }
+
+    function isAllowedMime(fileId) {
+      return (fileId == 'file_faut' &&
+        request.resource.contentType.matches('^image/(jpeg|jpg|png|webp|gif)$')) ||
+      (fileId != 'file_faut' && (
+        request.resource.contentType.matches('^application/pdf$') ||
+        request.resource.contentType.matches('^image/(jpeg|jpg|png|webp|gif)$') ||
+        (request.resource.contentType == 'application/octet-stream' &&
+         request.resource.metadata != null &&
+         request.resource.metadata.enc == 'aes-256-gcm')
+      ));
+    }
+
+    // Almacenamiento privado por expediente (sin acceso publico ni URLs listables).
+    match /applications/{appId}/{fileId} {
+      allow get: if isValidId(appId) && isValidId(fileId) && canReadFile(appId, fileId);
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+        isValidId(appId) &&
+        isValidId(fileId) &&
+        canReadFile(appId, fileId) &&
+        appExists(appId) &&
+        (!isSensitiveDocFile(fileId) || (appData(appId).res != 're' && appData(appId).get('baja', false) != true)) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 2621440 &&
+        isAllowedMime(fileId) &&
+        request.resource.metadata != null &&
+        request.resource.metadata.uploadedByUid == request.auth.uid;
+      allow delete: if isValidId(appId) && isValidId(fileId) && (isMinorSensitiveFile(fileId) ? isAdmin() : isStaff());
+    }
+  }
+}

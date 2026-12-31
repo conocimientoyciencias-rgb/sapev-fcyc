@@ -26,11 +26,18 @@ const CSP_POLICY = [
 ].join("; ");
 
 // Browser security headers (without X-Frame-Options/frame-ancestors so AI Studio preview iframe works)
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
+  const isHttps = req.secure || String(req.headers["x-forwarded-proto"] || "").toLowerCase().startsWith("https");
+  if (isHttps) {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
   res.setHeader("Content-Security-Policy", CSP_POLICY);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
   next();
 });
 
@@ -45,11 +52,15 @@ app.get("/Autorizacion_Ayudante_General.pdf", (req, res) => {
 });
 
 app.get("/firebase-applet-config.json", (_req, res) => {
-  res.type("application/json").sendFile(path.join(__dirname, "firebase-applet-config.json"));
+  res.type("application/json").setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
+  res.sendFile(path.join(__dirname, "firebase-applet-config.json"));
 });
 
 app.get("/sapev-firebase.js", (_req, res) => {
-  res.type("application/javascript").sendFile(path.join(__dirname, "sapev-firebase.js"));
+  res.type("application/javascript").setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
+  res.sendFile(path.join(__dirname, "sapev-firebase.js"));
 });
 
 app.get("/sapev-portal.js", (_req, res) => {
@@ -90,6 +101,8 @@ for (const iconFile of ["icon-192.png", "icon-512.png", "icon-maskable-512.png",
 }
 
 app.get(["/", "/index.html"], (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
   res.sendFile(path.join(__dirname, "index.html"));
 });
 

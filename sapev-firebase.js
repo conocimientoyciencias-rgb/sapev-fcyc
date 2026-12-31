@@ -41,6 +41,24 @@ const CHUNK_SIZE = 580000;
 const MAX_CHUNKS = 8;
 const SENSITIVE_DOC_KEYS = ["fdoc", "fdoc2", "faut", "ftdoc", "ftdoc2"];
 const appCheckStatus = { configured: false, active: false, provider: "none", error: "" };
+let storageModPromise = null;
+const storageInstances = {};
+async function loadStorageForScope(scope = "applicant") {
+  if (!storageModPromise) {
+    storageModPromise = import("https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js");
+  }
+  const mod = await storageModPromise;
+  const appInst = scope === "staff" ? staffApp : applicantApp;
+  if (!storageInstances[scope]) {
+    storageInstances[scope] = mod.getStorage(appInst);
+  }
+  return { mod, storage: storageInstances[scope] };
+}
+async function sha256BufferHex(buf) {
+  if (typeof crypto === "undefined" || !crypto.subtle) return "";
+  const hash = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const OperationType = {
   CREATE: "create",
@@ -496,6 +514,89 @@ function dataUrlToBlob(dataUrl) {
 const DEFAULT_CLOSED_MESSAGE = "Muchas gracias por tu interés en formar parte de nuestro equipo. En este momento las postulaciones se encuentran cerradas. Te invitamos a estar atento/a a nuestras redes sociales para enterarte de las próximas convocatorias.";
 const EMPTY_STAFF_ROLE = { isAdmin: false, isStaff: false, inactiveStaff: false, staffCup: "", email: "", uid: "", isInternal: false };
 
+function parseArDateTimeMs(dateStr, timeStr, fallbackTime = "00:00") {
+  const d = String(dateStr || "").trim();
+  if (!d) return 0;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return NaN;
+  const t = String(timeStr || "").trim() || fallbackTime;
+  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t)) return NaN;
+  const ms = Date.parse(`${d}T${t}:00-03:00`);
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+function fmtArDateTime(ms) {
+  if (!ms || !Number.isFinite(ms)) return "";
+  try {
+    return new Date(ms).toLocaleString("es-AR", {
+      timeZone: "America/Argentina/Buenos_Aires",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch (_e) {
+    return new Date(ms).toISOString();
+  }
+}
+
+function normalizeConvSchedule(raw = {}) {
+  const startDate = typeof raw.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate.trim()) ? raw.startDate.trim() : "";
+  const startTime = typeof raw.startTime === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(raw.startTime.trim()) ? raw.startTime.trim() : "";
+  const endDate = typeof raw.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.endDate.trim()) ? raw.endDate.trim() : "";
+  const endTime = typeof raw.endTime === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(raw.endTime.trim()) ? raw.endTime.trim() : "";
+  const rawStartMs = Number(raw.startAtMs);
+  const rawEndMs = Number(raw.endAtMs);
+  const startAtMs = Number.isFinite(rawStartMs) && rawStartMs > 0 && rawStartMs <= 4102444800000
+    ? Math.round(rawStartMs)
+    : (startDate ? (parseArDateTimeMs(startDate, startTime, "00:00") || 0) : 0);
+  const endAtMs = Number.isFinite(rawEndMs) && rawEndMs > 0 && rawEndMs <= 4102444800000
+    ? Math.round(rawEndMs)
+    : (endDate ? (parseArDateTimeMs(endDate, endTime, "23:59") || 0) : 0);
+  return {
+    startDate,
+    startTime: startDate ? (startTime || "00:00") : "",
+    endDate,
+    endTime: endDate ? (endTime || "23:59") : "",
+    startAtMs: startAtMs > 0 ? startAtMs : 0,
+    endAtMs: endAtMs > 0 ? endAtMs : 0,
+  };
+}
+
+function computeConvocatoriaStatus(conv, nowMs = Date.now()) {
+  if (!conv) return { open: true, code: "open", startAtMs: 0, endAtMs: 0, message: "" };
+  const s = normalizeConvSchedule(conv);
+  if (conv.applicationsOpen === false) {
+    return {
+      open: false,
+      code: "manual_closed",
+      startAtMs: s.startAtMs,
+      endAtMs: s.endAtMs,
+      message: conv.closedMessage || DEFAULT_CLOSED_MESSAGE,
+    };
+  }
+  if (s.startAtMs > 0 && nowMs < s.startAtMs) {
+    return {
+      open: false,
+      code: "before_start",
+      startAtMs: s.startAtMs,
+      endAtMs: s.endAtMs,
+      message: `Las postulaciones abrirán el ${fmtArDateTime(s.startAtMs)} (hora Argentina, UTC-3). ${conv.closedMessage || DEFAULT_CLOSED_MESSAGE}`,
+    };
+  }
+  if (s.endAtMs > 0 && nowMs > s.endAtMs) {
+    return {
+      open: false,
+      code: "after_end",
+      startAtMs: s.startAtMs,
+      endAtMs: s.endAtMs,
+      message: `El período de postulaciones finalizó el ${fmtArDateTime(s.endAtMs)} (hora Argentina, UTC-3). ${conv.closedMessage || DEFAULT_CLOSED_MESSAGE}`,
+    };
+  }
+  return { open: true, code: "open", startAtMs: s.startAtMs, endAtMs: s.endAtMs, message: "" };
+}
+
 let state = {
   authReady: false,
   applicantReady: false,
@@ -503,7 +604,18 @@ let state = {
   applicantUser: null,
   staffUser: null,
   staffRole: { ...EMPTY_STAFF_ROLE },
-  convocatoria: { applicationsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE, agEnabled: false, docRetentionDays: 0 },
+  convocatoria: {
+    applicationsOpen: true,
+    closedMessage: DEFAULT_CLOSED_MESSAGE,
+    agEnabled: false,
+    docRetentionDays: 0,
+    startDate: "",
+    startTime: "",
+    endDate: "",
+    endTime: "",
+    startAtMs: 0,
+    endAtMs: 0,
+  },
 };
 
 let isStaffSigningIn = false;
@@ -686,6 +798,9 @@ export const SapevCloud = {
   getRole: () => state.staffRole,
   isReady: () => state.authReady,
   getConvocatoria: () => state.convocatoria,
+  computeConvocatoriaStatus,
+  parseArDateTimeMs,
+  fmtArDateTime,
   getAppCheckStatus: () => ({ ...appCheckStatus }),
   sensitiveDocKeys: [...SENSITIVE_DOC_KEYS],
   minorSensitiveDocKeys: [...MINOR_SENSITIVE_DOC_KEYS],
@@ -736,6 +851,7 @@ export const SapevCloud = {
           const d = snap.data() || {};
           const rawRet = Number(d.docRetentionDays);
           const docRetentionDays = Number.isInteger(rawRet) && rawRet >= 0 && rawRet <= 365 ? rawRet : 0;
+          const sched = normalizeConvSchedule(d);
           state.convocatoria = {
             applicationsOpen: d.applicationsOpen !== false,
             closedMessage: typeof d.closedMessage === "string" && d.closedMessage.trim()
@@ -743,6 +859,7 @@ export const SapevCloud = {
               : DEFAULT_CLOSED_MESSAGE,
             agEnabled: d.agEnabled === true,
             docRetentionDays,
+            ...sched,
           };
         } else {
           state.convocatoria = {
@@ -750,6 +867,12 @@ export const SapevCloud = {
             closedMessage: DEFAULT_CLOSED_MESSAGE,
             agEnabled: false,
             docRetentionDays: 0,
+            startDate: "",
+            startTime: "",
+            endDate: "",
+            endTime: "",
+            startAtMs: 0,
+            endAtMs: 0,
           };
         }
         if (onUpdate) onUpdate(state.convocatoria);
@@ -760,7 +883,7 @@ export const SapevCloud = {
     );
   },
 
-  async setConvocatoria(applicationsOpen, closedMessageRaw, agEnabledOpt, docRetentionDaysOpt) {
+  async setConvocatoria(applicationsOpen, closedMessageRaw, agEnabledOpt, docRetentionDaysOpt, scheduleOpt) {
     if (!state.staffRole.isAdmin || !state.staffUser) {
       throw new Error("Solo el Administrador C1 puede abrir o cerrar las postulaciones.");
     }
@@ -768,6 +891,38 @@ export const SapevCloud = {
     const agEnabled = agEnabledOpt === undefined ? state.convocatoria.agEnabled === true : Boolean(agEnabledOpt);
     const rawRet = docRetentionDaysOpt === undefined ? Number(state.convocatoria.docRetentionDays ?? 0) : Number(docRetentionDaysOpt);
     const docRetentionDays = Number.isFinite(rawRet) ? Math.min(365, Math.max(0, Math.round(rawRet))) : 0;
+    const schedInput = scheduleOpt === undefined ? state.convocatoria : (scheduleOpt || {});
+    const rawStartDate = String(schedInput.startDate || "").trim();
+    const rawStartTime = String(schedInput.startTime || "").trim();
+    const rawEndDate = String(schedInput.endDate || "").trim();
+    const rawEndTime = String(schedInput.endTime || "").trim();
+    if (rawStartTime && !rawStartDate) {
+      throw new Error("Indicá la fecha de inicio para la hora seleccionada.");
+    }
+    if (rawEndTime && !rawEndDate) {
+      throw new Error("Indicá la fecha de finalización para la hora seleccionada.");
+    }
+    const startTime = rawStartDate ? (rawStartTime || "00:00") : "";
+    const endTime = rawEndDate ? (rawEndTime || "23:59") : "";
+    const startAtMs = rawStartDate ? parseArDateTimeMs(rawStartDate, startTime, "00:00") : 0;
+    const endAtMs = rawEndDate ? parseArDateTimeMs(rawEndDate, endTime, "23:59") : 0;
+    if (Number.isNaN(startAtMs)) {
+      throw new Error("La fecha u hora de inicio no es válida.");
+    }
+    if (Number.isNaN(endAtMs)) {
+      throw new Error("La fecha u hora de finalización no es válida.");
+    }
+    if (startAtMs > 0 && endAtMs > 0 && endAtMs <= startAtMs) {
+      throw new Error("La fecha y hora de finalización debe ser posterior a la de inicio.");
+    }
+    const schedPayload = {
+      startDate: rawStartDate,
+      startTime,
+      endDate: rawEndDate,
+      endTime,
+      startAtMs,
+      endAtMs,
+    };
     const path = "config/convocatoria";
     try {
       await setDoc(doc(staffDb, "config", "convocatoria"), {
@@ -775,9 +930,16 @@ export const SapevCloud = {
         closedMessage: msg,
         agEnabled,
         docRetentionDays,
+        ...schedPayload,
         updatedAt: serverTimestamp(),
       });
-      state.convocatoria = { applicationsOpen: Boolean(applicationsOpen), closedMessage: msg, agEnabled, docRetentionDays };
+      state.convocatoria = {
+        applicationsOpen: Boolean(applicationsOpen),
+        closedMessage: msg,
+        agEnabled,
+        docRetentionDays,
+        ...schedPayload,
+      };
       return state.convocatoria;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path, staffAuth);
@@ -1527,8 +1689,9 @@ export const SapevCloud = {
     if (!user || !user.email) {
       throw new Error("Creá tu cuenta o iniciá sesión antes de enviar tu postulación.");
     }
-    if (state.convocatoria && state.convocatoria.applicationsOpen === false) {
-      const closedErr = new Error(state.convocatoria.closedMessage || DEFAULT_CLOSED_MESSAGE);
+    const convStatusPre = computeConvocatoriaStatus(state.convocatoria, Date.now());
+    if (!convStatusPre.open) {
+      const closedErr = new Error(convStatusPre.message || state.convocatoria?.closedMessage || DEFAULT_CLOSED_MESSAGE);
       closedErr.code = "sapev/closed";
       throw closedErr;
     }
@@ -1614,10 +1777,13 @@ export const SapevCloud = {
       if (msg.includes("permission-denied") || msg.includes("PERMISSION_DENIED") || msg.includes("Missing or insufficient permissions")) {
         try {
           const convSnap = await getDoc(doc(applicantDb, "config", "convocatoria"));
-          if (convSnap.exists() && convSnap.data()?.applicationsOpen === false) {
-            const closedErr = new Error(convSnap.data()?.closedMessage || DEFAULT_CLOSED_MESSAGE);
-            closedErr.code = "sapev/closed";
-            throw closedErr;
+          if (convSnap.exists()) {
+            const convStatusErr = computeConvocatoriaStatus(convSnap.data(), Date.now());
+            if (!convStatusErr.open) {
+              const closedErr = new Error(convStatusErr.message || convSnap.data()?.closedMessage || DEFAULT_CLOSED_MESSAGE);
+              closedErr.code = "sapev/closed";
+              throw closedErr;
+            }
           }
           if (payload.f.pu === "ag" && (!convSnap.exists() || convSnap.data()?.agEnabled !== true)) {
             const agErr = new Error("Por el momento las postulaciones para Ayudante General se encuentran deshabilitadas.");
@@ -1682,6 +1848,13 @@ export const SapevCloud = {
       }
       const filesSnap = await getDocs(query(collection(staffDb, `${path}/files`), limit(50)));
       for (const fd of filesSnap.docs) {
+        const fMeta = fd.data() || {};
+        if (fMeta.storageBackend === "storage" && fMeta.storagePath) {
+          try {
+            const { mod, storage } = await loadStorageForScope("staff");
+            await mod.deleteObject(mod.ref(storage, fMeta.storagePath)).catch(() => {});
+          } catch (_e) {}
+        }
         const chSnap = await getDocs(query(collection(staffDb, `${path}/files/${fd.id}/chunks`), limit(MAX_CHUNKS)));
         for (const cd of chSnap.docs) {
           await deleteDoc(cd.ref).catch(() => {});
@@ -1727,6 +1900,14 @@ export const SapevCloud = {
       const fileId = (meta && typeof meta.fileId === "string" && meta.fileId) ? meta.fileId : `file_${k}`;
       const hadKey = Boolean(meta || appObj.f[k]);
       try {
+        const metaSnap = await getDoc(doc(staffDb, base, fileId)).catch(() => null);
+        const fMeta = metaSnap && metaSnap.exists() ? (metaSnap.data() || {}) : {};
+        if (fMeta.storageBackend === "storage" && fMeta.storagePath) {
+          try {
+            const { mod, storage } = await loadStorageForScope("staff");
+            await mod.deleteObject(mod.ref(storage, fMeta.storagePath)).catch(() => {});
+          } catch (_e) {}
+        }
         const chSnap = await getDocs(query(collection(staffDb, `${base}/${fileId}/chunks`), limit(MAX_CHUNKS)));
         for (const cd of chSnap.docs) {
           await deleteDoc(cd.ref).catch(() => {});
@@ -1879,13 +2060,22 @@ export const SapevCloud = {
     const path = `applications/${code}/certifications/${certId}`;
     try {
       if (fileId) {
+        const fRef = doc(staffDb, "applications", code, "files", fileId);
+        const fSnap = await getDoc(fRef).catch(() => null);
+        const fMeta = fSnap && fSnap.exists() ? (fSnap.data() || {}) : {};
+        if (fMeta.storageBackend === "storage" && fMeta.storagePath) {
+          try {
+            const { mod, storage } = await loadStorageForScope("staff");
+            await mod.deleteObject(mod.ref(storage, fMeta.storagePath)).catch(() => {});
+          } catch (_e) {}
+        }
         const chSnap = await getDocs(query(collection(staffDb, `applications/${code}/files/${fileId}/chunks`), limit(MAX_CHUNKS))).catch(() => null);
         if (chSnap) {
           for (const cd of chSnap.docs) {
             await deleteDoc(cd.ref).catch(() => {});
           }
         }
-        await deleteDoc(doc(staffDb, "applications", code, "files", fileId)).catch(() => {});
+        await deleteDoc(fRef).catch(() => {});
       }
       await deleteDoc(doc(staffDb, "applications", code, "certifications", certId));
     } catch (err) {
@@ -2239,8 +2429,49 @@ export const SapevCloud = {
       throw new Error(magic.reason || "El contenido real del archivo no es válido.");
     }
     const processed = await compressImageIfNeeded(fileObj);
-    const dataUrl = await readAsDataUrl(processed);
     const safeMime = safeFileMime(processed.type || magic.detectedMime || fileObj.type);
+    const safeName = clip(processed.name || fileObj.name || "archivo", 240);
+    const rawSize = Number(processed.size) || 0;
+    if (rawSize > 2621440) {
+      throw new Error("El archivo supera el tamaño máximo permitido (2.5 MB).");
+    }
+    const safeSize = Math.max(0, rawSize);
+    const rawBuf = await processed.arrayBuffer();
+    const digest = await sha256BufferHex(rawBuf);
+    const filePath = `applications/${code}/files/${fileId}`;
+
+    // Si Firebase Storage privado esta habilitado en configuracion, subir alli directamente sin fragmentar en Firestore.
+    if (cfg && cfg.storageEnabled === true) {
+      const storagePath = `applications/${code}/${fileId}`;
+      try {
+        const { mod, storage } = await loadStorageForScope(scope);
+        const sRef = mod.ref(storage, storagePath);
+        await mod.uploadBytes(sRef, new Uint8Array(rawBuf), {
+          contentType: safeMime,
+          customMetadata: {
+            uploadedByUid: user.uid,
+            sha256: digest || "",
+          },
+        });
+        const metaPayload = {
+          name: safeName,
+          type: clip(safeMime, 120),
+          size: safeSize,
+          chunkCount: 0,
+          storageBackend: "storage",
+          storagePath,
+          uploadedByUid: user.uid,
+          createdAt: serverTimestamp(),
+        };
+        if (digest) metaPayload.sha256 = digest;
+        await setDoc(doc(db, "applications", code, "files", fileId), metaPayload);
+        return { fileId, name: safeName, type: clip(safeMime, 120), size: safeSize, storageBackend: "storage", sha256: digest };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, filePath, auth);
+      }
+    }
+
+    const dataUrl = await readAsDataUrl(processed);
     const chunks = [];
     for (let i = 0; i < dataUrl.length; i += CHUNK_SIZE) {
       chunks.push(dataUrl.slice(i, i + CHUNK_SIZE));
@@ -2248,16 +2479,18 @@ export const SapevCloud = {
     if (chunks.length > MAX_CHUNKS) {
       throw new Error("El archivo supera el tamaño máximo permitido para la nube.");
     }
-    const filePath = `applications/${code}/files/${fileId}`;
     try {
-      await setDoc(doc(db, "applications", code, "files", fileId), {
-        name: clip(processed.name || fileObj.name || "archivo", 240),
+      const metaPayload = {
+        name: safeName,
         type: clip(safeMime, 120),
-        size: Math.min(Number(processed.size) || 0, 2621440),
+        size: safeSize,
         chunkCount: chunks.length,
+        storageBackend: "firestore",
         uploadedByUid: user.uid,
         createdAt: serverTimestamp(),
-      });
+      };
+      if (digest) metaPayload.sha256 = digest;
+      await setDoc(doc(db, "applications", code, "files", fileId), metaPayload);
       for (let i = 0; i < chunks.length; i++) {
         await setDoc(doc(db, "applications", code, "files", fileId, "chunks", `c_${i}`), {
           index: i,
@@ -2268,9 +2501,11 @@ export const SapevCloud = {
       }
       return {
         fileId,
-        name: clip(processed.name || fileObj.name || "archivo", 240),
+        name: safeName,
         type: clip(safeMime, 120),
-        size: Math.min(Number(processed.size) || 0, 2621440),
+        size: safeSize,
+        storageBackend: "firestore",
+        sha256: digest,
       };
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, filePath, auth);
@@ -2285,11 +2520,25 @@ export const SapevCloud = {
       const metaSnap = await getDoc(doc(db, "applications", code, "files", fileId));
       if (!metaSnap.exists()) return null;
       const meta = metaSnap.data() || {};
-      const chunkCount = Math.min(Math.max(Number(meta.chunkCount) || MAX_CHUNKS, 1), MAX_CHUNKS);
-      const chunksSnap = await getDocs(query(collection(db, `${base}/chunks`), orderBy("index", "asc"), limit(MAX_CHUNKS)));
-      const dataUrl = chunksSnap.docs.slice(0, chunkCount).map((d) => d.data().data || "").join("");
-      if (!dataUrl) return null;
-      return dataUrlToBlob(dataUrl);
+      let blob = null;
+      if (meta.storageBackend === "storage" && meta.storagePath) {
+        const { mod, storage } = await loadStorageForScope(scope);
+        const bytes = await mod.getBytes(mod.ref(storage, meta.storagePath), 2621440);
+        blob = new Blob([bytes], { type: safeFileMime(meta.type) });
+      } else {
+        const chunkCount = Math.min(Math.max(Number(meta.chunkCount) || MAX_CHUNKS, 1), MAX_CHUNKS);
+        const chunksSnap = await getDocs(query(collection(db, `${base}/chunks`), orderBy("index", "asc"), limit(MAX_CHUNKS)));
+        const dataUrl = chunksSnap.docs.slice(0, chunkCount).map((d) => d.data().data || "").join("");
+        if (!dataUrl) return null;
+        blob = dataUrlToBlob(dataUrl);
+      }
+      if (blob && typeof meta.sha256 === "string" && /^[a-f0-9]{64}$/.test(meta.sha256)) {
+        const actual = await sha256BufferHex(await blob.arrayBuffer());
+        if (actual && actual !== meta.sha256) {
+          throw new Error("La verificación de integridad (SHA-256) del archivo no coincide.");
+        }
+      }
+      return blob;
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, base, auth);
     }
