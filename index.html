@@ -1783,23 +1783,6 @@ render();
     }
   };
 
-  window.suggestStrongAdminPw = () => {
-    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_=+";
-    const buf = new Uint32Array(20);
-    if (window.crypto && window.crypto.getRandomValues) {
-      window.crypto.getRandomValues(buf);
-    } else {
-      showBoxMsg($("adm_pw_msg"), "err", "Este navegador no soporta generación criptográfica segura. Usá tu gestor de contraseñas.");
-      return;
-    }
-    const generated = Array.from(buf, (n) => alphabet[n % alphabet.length]).join("");
-    const n1 = $("adm_pw_new");
-    const n2 = $("adm_pw_new2");
-    if (n1) { n1.value = generated; n1.type = "text"; }
-    if (n2) { n2.value = generated; n2.type = "text"; }
-    showBoxMsg($("adm_pw_msg"), "ok-b", "Clave generada. Copiala y guardala en tu gestor de contraseñas antes de tocar «Actualizar clave».");
-  };
-
   window.toggleAdminNewPwVis = () => {
     ["adm_pw_new", "adm_pw_new2"].forEach((id) => {
       const el = $(id);
@@ -1812,6 +1795,7 @@ render();
     const curEl = $("adm_pw_cur");
     const n1El = $("adm_pw_new");
     const n2El = $("adm_pw_new2");
+    const ackEl = $("adm_pw_ack");
     const msgEl = $("adm_pw_msg");
     const cur = (curEl?.value || "").trim();
     const n1 = (n1El?.value || "").trim();
@@ -1820,6 +1804,7 @@ render();
     if (n1.length < 16) return showBoxMsg(msgEl, "err", "La nueva clave debe tener al menos 16 caracteres.");
     if (n1 !== n2) return showBoxMsg(msgEl, "err", "Las dos claves nuevas no coinciden.");
     if (n1 === cur) return showBoxMsg(msgEl, "err", "La nueva clave debe ser distinta a la actual.");
+    if (!ackEl || !ackEl.checked) return showBoxMsg(msgEl, "err", "Marcá la casilla confirmando que ya guardaste tu nueva clave antes de cambiarla.");
     cloudBusy = true;
     staffErr = "";
     staffMsg = "";
@@ -1828,6 +1813,7 @@ render();
       if (curEl) curEl.value = "";
       if (n1El) { n1El.value = ""; n1El.type = "password"; }
       if (n2El) { n2El.value = ""; n2El.type = "password"; }
+      if (ackEl) ackEl.checked = false;
       if (typeof cloud.addAuditLog === "function") {
         await cloud.addAuditLog(V.who?.cup || "C1-ADMIN", "-", "Actualizó la clave de acceso de Administrador C1").catch(() => {});
       }
@@ -3712,15 +3698,15 @@ render();
       const adminPwPanel = adm
         ? `<div class="card">
             <h3 style="margin-top:0">Cambiar mi clave de Administrador C1</h3>
-            <p class="hint" style="margin-top:0">Actualiza tu contraseña directamente en Firebase Authentication sin borrar tu cuenta ni cambiar tu UID. Usá al menos <b>16 caracteres</b> y guardala en tu gestor de contraseñas.</p>
+            <p class="hint" style="margin-top:0">Actualiza tu contraseña directamente en Firebase Authentication sin borrar tu cuenta ni cambiar tu UID. Elegí una clave propia que recuerdes o guardes (mínimo <b>16 caracteres</b>).</p>
             <div class="g">
               <div><label for="adm_pw_cur">Clave actual</label><input id="adm_pw_cur" type="password" autocomplete="current-password" placeholder="Tu clave actual"></div>
-              <div><label for="adm_pw_new">Nueva clave (mín. 16 caracteres)</label><input id="adm_pw_new" type="password" autocomplete="new-password" placeholder="Nueva clave larga y aleatoria"></div>
-              <div><label for="adm_pw_new2">Repetir nueva clave</label><input id="adm_pw_new2" type="password" autocomplete="new-password" placeholder="Repetí la nueva clave"></div>
+              <div><label for="adm_pw_new">Nueva clave (mín. 16 caracteres)</label><input id="adm_pw_new" type="password" autocomplete="new-password" placeholder="Escribí tu nueva clave"></div>
+              <div><label for="adm_pw_new2">Repetir nueva clave</label><input id="adm_pw_new2" type="password" autocomplete="new-password" placeholder="Repetí tu nueva clave"></div>
             </div>
+            <label class="chk" style="margin-top:10px"><input id="adm_pw_ack" type="checkbox"> Confirmé que anoté o guardé mi nueva clave en un lugar seguro.</label>
             <div class="row" style="justify-content:flex-start;gap:8px;margin-top:10px;flex-wrap:wrap">
               <button type="button" class="btn v" onclick="changeAdminPasswordUi()" ${cloudBusy ? "disabled" : ""}>Actualizar clave</button>
-              <button type="button" class="btn l" onclick="suggestStrongAdminPw()" ${cloudBusy ? "disabled" : ""}>Generar clave segura (20 caract.)</button>
               <button type="button" class="btn l" onclick="toggleAdminNewPwVis()" ${cloudBusy ? "disabled" : ""}>Mostrar / ocultar</button>
             </div>
             <div id="adm_pw_msg"></div>
