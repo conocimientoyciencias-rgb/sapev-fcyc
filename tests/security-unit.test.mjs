@@ -71,4 +71,17 @@ assert.ok(stRules.includes("isMinorSensitiveFile"), "storage.rules must protect 
 assert.ok(fbJs.includes("sha256BufferHex") && fbJs.includes("meta.sha256"), "File uploads/downloads must verify SHA-256 integrity");
 assert.ok(fbJs.includes("cfg.storageEnabled === true"), "Storage migration must be gated by storageEnabled config flag");
 
-console.log("ALL_SECURITY_UNIT_TESTS_PASSED (9/9)");
+// 10. Static hosting security (referrer meta, noopener noreferrer, SRI, Hosting headers)
+assert.ok(indexHtml.includes('<meta name="referrer" content="strict-origin-when-cross-origin">'), "index.html must include referrer meta tag");
+assert.ok(!/target="_blank"\s+rel="noopener"/.test(indexHtml), "All target=_blank links must include noreferrer");
+assert.ok(indexHtml.includes('integrity="sha384-'), "External CDN scripts must keep SRI integrity attributes");
+const fbJson = JSON.parse(read("firebase.json"));
+assert.ok(fbJson.hosting && Array.isArray(fbJson.hosting.headers) && fbJson.hosting.headers.length > 0, "firebase.json must define free-tier Hosting security headers");
+assert.ok(fbJson.hosting.ignore.includes("firestore.rules") && fbJson.hosting.ignore.includes("server.js"), "firebase.json must ignore rules and server files");
+const cfHeaders = read("_headers");
+assert.ok(cfHeaders.includes("Content-Security-Policy") && cfHeaders.includes("Strict-Transport-Security"), "_headers must include CSP and HSTS");
+
+// 11. Admin password change safety (no unrequested generator button, confirmation checkbox required)
+assert.ok(!indexHtml.includes("suggestStrongAdminPw") && indexHtml.includes("adm_pw_ack"), "Admin password change must require explicit confirmation checkbox without generator button");
+
+console.log("ALL_SECURITY_UNIT_TESTS_PASSED (11/11)");
