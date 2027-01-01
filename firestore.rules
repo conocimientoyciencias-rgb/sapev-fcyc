@@ -163,6 +163,23 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPresenceSummary(data) {
+      return data.keys().hasAll(['activeCount', 'updatedAt']) &&
+        data.keys().hasOnly(['activeCount', 'updatedAt']) &&
+        data.activeCount is int &&
+        data.activeCount >= 0 &&
+        data.activeCount <= 50000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivePresence(data) {
+      return data.keys().hasAll(['role', 'lastSeen']) &&
+        data.keys().hasOnly(['role', 'online', 'lastSeen']) &&
+        data.role in ['vol', 'staff'] &&
+        (!('online' in data) || data.online is bool) &&
+        data.lastSeen is timestamp;
+    }
+
     function isValidApplicationLock(data) {
       return data.keys().hasAll(['appCode', 'ownerUid', 'createdAt']) &&
         data.keys().hasOnly(['appCode', 'ownerUid', 'createdAt']) &&
@@ -639,6 +656,27 @@ service cloud.firestore {
     match /config/admin_lock {
       allow get: if isAdmin();
       allow list, create, update, delete: if false;
+    }
+
+    match /config/presence_summary {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isStaff() &&
+        isValidPresenceSummary(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /presence/{uid} {
+      allow get: if isValidId(uid) && canUseVolunteerChat();
+      allow list: if canUseVolunteerChat();
+      allow create, update: if isValidId(uid) &&
+        canUseVolunteerChat() &&
+        request.auth.uid == uid &&
+        isValidActivePresence(incoming()) &&
+        incoming().lastSeen == request.time &&
+        ((incoming().role == 'staff') == isStaff());
+      allow delete: if isValidId(uid) && ((isSignedIn() && request.auth.uid == uid) || isAdmin());
     }
 
     match /public_credentials/{appId} {

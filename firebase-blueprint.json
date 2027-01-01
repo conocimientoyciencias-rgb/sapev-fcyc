@@ -20,6 +20,27 @@
       },
       "required": ["applicationsOpen", "closedMessage", "updatedAt"]
     },
+    "PresenceSummary": {
+      "title": "PresenceSummary",
+      "description": "Public zero-PII aggregate count of active personnel holding a valid credential, updated by HR staff.",
+      "type": "object",
+      "properties": {
+        "activeCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["activeCount", "updatedAt"]
+    },
+    "ActivePresence": {
+      "title": "ActivePresence",
+      "description": "Zero-PII online/last-seen presence document keyed by Firebase Auth UID for approved volunteers and HR staff inside authenticated chat views.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["vol", "staff"] },
+        "online": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "lastSeen"]
+    },
     "ApplicationLock": {
       "title": "ApplicationLock",
       "description": "Atomic uniqueness lock preventing duplicate applications per Firebase Auth UID (uid_<uid>) or SHA-256 hash of normalized document number (doc_<hash>).",
@@ -498,6 +519,14 @@
     "/config/admin_lock": {
       "schema": { "$ref": "#/entities/AdminLock" },
       "description": "Singleton immutable lock claiming the first C1 administrator UID."
+    },
+    "/config/presence_summary": {
+      "schema": { "$ref": "#/entities/PresenceSummary" },
+      "description": "Public read-only count of currently active volunteers and HR staff."
+    },
+    "/presence/{uid}": {
+      "schema": { "$ref": "#/entities/ActivePresence" },
+      "description": "Zero-PII active session heartbeat docs readable only by active volunteers and HR staff."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },

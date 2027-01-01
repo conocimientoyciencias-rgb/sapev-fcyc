@@ -18,6 +18,7 @@ import {
   getDoc,
   getDocs,
   getDocFromServer,
+  getCountFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -620,6 +621,12 @@ let state = {
   },
 };
 
+const PRESENCE_WINDOW_MS = 240000;
+let lastPresenceSummary = { activeCount: 0, updatedAtMs: 0, loaded: false };
+let lastCredentialSummarySyncCount = null;
+let presenceActiveUid = { applicant: "", staff: "" };
+let presenceLastOnline = { applicant: null, staff: null };
+
 let isStaffSigningIn = false;
 let ownListUnsubs = [];
 let ownDetailUnsubs = [];
@@ -804,6 +811,7 @@ export const SapevCloud = {
   parseArDateTimeMs,
   fmtArDateTime,
   getAppCheckStatus: () => ({ ...appCheckStatus }),
+  presenceOnlineWindowMs: PRESENCE_WINDOW_MS,
   sensitiveDocKeys: [...SENSITIVE_DOC_KEYS],
   minorSensitiveDocKeys: [...MINOR_SENSITIVE_DOC_KEYS],
   hasPendingSensitiveDocs(appObj) {
@@ -986,6 +994,138 @@ export const SapevCloud = {
       return state.convocatoria;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path, staffAuth);
+    }
+  },
+
+  // ---- Personal Activo (total de credenciales vigentes, cero PII) + presencia en chat ----
+  getEffectivePresenceCount() {
+    if (!lastPresenceSummary) return 0;
+    return Math.max(0, Math.round(Number(lastPresenceSummary.activeCount) || 0));
+  },
+
+  subscribePresenceSummary(onUpdate) {
+    return onSnapshot(
+      doc(applicantDb, "config", "presence_summary"),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data() || {};
+          const rawCount = Number(d.activeCount);
+          const activeCount = Number.isFinite(rawCount) && rawCount >= 0 ? Math.min(50000, Math.round(rawCount)) : 0;
+          const updatedAtMs = d.updatedAt && typeof d.updatedAt.toMillis === "function"
+            ? d.updatedAt.toMillis()
+            : 0;
+          lastPresenceSummary = { activeCount, updatedAtMs, loaded: true };
+          lastCredentialSummarySyncCount = activeCount;
+        } else {
+          lastPresenceSummary = { activeCount: 0, updatedAtMs: 0, loaded: true };
+          lastCredentialSummarySyncCount = null;
+        }
+        if (onUpdate) {
+          onUpdate({
+            activeCount: lastPresenceSummary.activeCount,
+            rawCount: lastPresenceSummary.activeCount,
+            updatedAtMs: lastPresenceSummary.updatedAtMs,
+          });
+        }
+      },
+      () => {
+        if (onUpdate) {
+          onUpdate({
+            activeCount: this.getEffectivePresenceCount(),
+            rawCount: lastPresenceSummary.activeCount,
+            updatedAtMs: lastPresenceSummary.updatedAtMs,
+          });
+        }
+      }
+    );
+  },
+
+  async syncCredentialSummary(countRaw, force = false) {
+    if (!state.staffRole || !state.staffRole.isStaff || !staffAuth.currentUser) {
+      return this.getEffectivePresenceCount();
+    }
+    const count = Math.max(0, Math.min(50000, Math.round(Number(countRaw) || 0)));
+    if (!force && lastCredentialSummarySyncCount === count && lastPresenceSummary.loaded && lastPresenceSummary.updatedAtMs > 0) {
+      return count;
+    }
+    try {
+      await setDoc(doc(staffDb, "config", "presence_summary"), {
+        activeCount: count,
+        updatedAt: serverTimestamp(),
+      });
+      lastPresenceSummary = { activeCount: count, updatedAtMs: Date.now(), loaded: true };
+      lastCredentialSummarySyncCount = count;
+      return count;
+    } catch (_err) {
+      return this.getEffectivePresenceCount();
+    }
+  },
+
+  async refreshCredentialSummaryFromServer(force = false) {
+    if (!state.staffRole || !state.staffRole.isStaff || !staffAuth.currentUser) {
+      return this.getEffectivePresenceCount();
+    }
+    try {
+      const q = query(collection(staffDb, "public_credentials"), where("status", "==", "active"));
+      const snap = await getCountFromServer(q);
+      const count = Math.max(0, Math.min(50000, Math.round(Number(snap.data().count) || 0)));
+      return await this.syncCredentialSummary(count, force);
+    } catch (_err) {
+      return this.getEffectivePresenceCount();
+    }
+  },
+
+  async sendPresenceHeartbeat(scope = "applicant", online = true) {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    if (!user) return false;
+    if (scope === "staff" && (!state.staffRole || !state.staffRole.isStaff)) {
+      return false;
+    }
+    const isOnline = Boolean(online);
+    const role = scope === "staff" ? "staff" : "vol";
+    if (!isOnline && presenceActiveUid[scope] === user.uid && presenceLastOnline[scope] === false) {
+      return true;
+    }
+    presenceActiveUid[scope] = user.uid;
+    presenceLastOnline[scope] = isOnline;
+    try {
+      await setDoc(doc(db, "presence", user.uid), {
+        role,
+        online: isOnline,
+        lastSeen: serverTimestamp(),
+      });
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  },
+
+  async clearPresence(scope = "applicant") {
+    const { db, auth } = ctxForScope(scope);
+    const user = auth.currentUser;
+    const uid = user ? user.uid : presenceActiveUid[scope];
+    if (!uid || !user) {
+      presenceActiveUid[scope] = "";
+      presenceLastOnline[scope] = null;
+      return;
+    }
+    if (scope === "staff" && (!state.staffRole || !state.staffRole.isStaff)) {
+      presenceActiveUid[scope] = "";
+      presenceLastOnline[scope] = null;
+      return;
+    }
+    const role = scope === "staff" ? "staff" : "vol";
+    presenceActiveUid[scope] = "";
+    presenceLastOnline[scope] = false;
+    try {
+      await setDoc(doc(db, "presence", uid), {
+        role,
+        online: false,
+        lastSeen: serverTimestamp(),
+      });
+    } catch (_err) {
+      // Silenciar errores si la sesión ya venció o se cerró la pestaña.
     }
   },
 
@@ -1389,6 +1529,7 @@ export const SapevCloud = {
     await drainCollection("volunteer_access", 200, () => { deletedVolAccess++; });
     await drainCollection("volunteer_chat", 200, () => { deletedVolChat++; });
     await drainCollection("rh_chat", 200, () => { deletedChat++; });
+    await this.syncCredentialSummary(0, true).catch(() => {});
 
     // 3) Limpiar datos locales de prueba de este navegador
     try {
@@ -1408,6 +1549,7 @@ export const SapevCloud = {
   },
 
   async signOutApplicant() {
+    await this.clearPresence("applicant");
     clearList(ownListUnsubs);
     clearList(ownDetailUnsubs);
     state.applicantUser = null;
@@ -1416,6 +1558,7 @@ export const SapevCloud = {
   },
 
   async signOutStaff() {
+    await this.clearPresence("staff");
     clearList(staffListUnsubs);
     clearList(staffDetailUnsubs);
     clearList(rhUnsubs);
@@ -2976,6 +3119,29 @@ export const SapevCloud = {
             const list = s.docs.map((d) => ({ ...d.data(), id: d.id }));
             list.sort((a, b) => (b.lastMsgAt || 0) - (a.lastMsgAt || 0));
             handlers.onGroups(list);
+          },
+          () => {}
+        )
+      );
+    }
+    if (handlers.onPresence) {
+      listRef.push(
+        onSnapshot(
+          query(collection(db, "presence"), limit(300)),
+          (s) => {
+            const map = {};
+            for (const d of s.docs) {
+              const data = d.data() || {};
+              const lastSeenMs = data.lastSeen && typeof data.lastSeen.toMillis === "function"
+                ? data.lastSeen.toMillis()
+                : 0;
+              map[d.id] = {
+                role: data.role === "staff" ? "staff" : "vol",
+                online: data.online !== false,
+                lastSeenMs,
+              };
+            }
+            handlers.onPresence(map);
           },
           () => {}
         )

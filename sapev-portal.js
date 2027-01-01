@@ -360,6 +360,7 @@
     openFunciones: {},           // { [unitId]: true }
     socialTagFilter: "",
     dirSearch: "",
+    dirOnlineOnly: false,
     dmSearch: "",
     viewProfileUid: "",
     expandedPostId: "",
@@ -763,6 +764,102 @@
     const d = Math.floor(hr / 24);
     if (d < 30) return `Hace ${d} d`;
     return new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short" });
+  }
+
+  const PRESENCE_ONLINE_WINDOW_MS = 240000;
+
+  function fmtClockHm(ms) {
+    try {
+      return new Date(ms).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
+    } catch (_e) {
+      const d = new Date(ms);
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+  }
+
+  function sameLocalDay(aMs, bMs) {
+    const a = new Date(aMs);
+    const b = new Date(bMs);
+    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  }
+
+  function getPresenceInfo(presenceMap, uid, nowMs) {
+    const entry = presenceMap && uid ? presenceMap[uid] : null;
+    if (!entry || !entry.lastSeenMs) {
+      return { status: "unknown", label: "", shortLabel: "", lastSeenMs: 0 };
+    }
+    const now = Number(nowMs) || Date.now();
+    const lastMs = Number(entry.lastSeenMs) || 0;
+    const diff = Math.max(0, now - lastMs);
+    if (entry.online !== false && diff <= PRESENCE_ONLINE_WINDOW_MS) {
+      return { status: "online", label: "En línea", shortLabel: "En línea", lastSeenMs: lastMs };
+    }
+    const min = Math.floor(diff / 60000);
+    if (diff < 60000) {
+      return { status: "offline", label: "Últ. vez recién", shortLabel: "recién", lastSeenMs: lastMs };
+    }
+    if (min < 60) {
+      return { status: "offline", label: `Últ. vez hace ${min} min`, shortLabel: `hace ${min} min`, lastSeenMs: lastMs };
+    }
+    const hm = fmtClockHm(lastMs);
+    if (sameLocalDay(lastMs, now)) {
+      return { status: "offline", label: `Últ. vez hoy a las ${hm}`, shortLabel: `hoy ${hm}`, lastSeenMs: lastMs };
+    }
+    if (sameLocalDay(lastMs, now - 86400000)) {
+      return { status: "offline", label: `Últ. vez ayer a las ${hm}`, shortLabel: `ayer ${hm}`, lastSeenMs: lastMs };
+    }
+    const days = Math.floor(diff / 86400000);
+    if (days < 7) {
+      return { status: "offline", label: `Últ. vez hace ${days} d`, shortLabel: `hace ${days} d`, lastSeenMs: lastMs };
+    }
+    const dStr = new Date(lastMs).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+    const dShort = new Date(lastMs).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
+    return { status: "offline", label: `Últ. vez el ${dStr}`, shortLabel: dShort, lastSeenMs: lastMs };
+  }
+
+  function avatarPresenceHtml(photo, name, cat, CAT, size, flagCode, FLAG_IMGS, presenceMap, uid, esc) {
+    const base = avatarHtml(photo, name, cat, CAT, size, flagCode, FLAG_IMGS);
+    if (!uid) return base;
+    const info = getPresenceInfo(presenceMap, uid);
+    const dotSize = Math.max(9, Math.min(14, Math.round((size || 44) * 0.25)));
+    const cls = info.status === "online" ? "on" : (info.status === "offline" ? "off" : "unk");
+    const title = info.label ? ` title="${esc(info.label)}"` : "";
+    const dot = `<span class="wa-av-dot ${cls}" data-presence-dot-uid="${esc(uid)}" style="width:${dotSize}px;height:${dotSize}px"${title} aria-hidden="true"></span>`;
+    return base.replace(/<\/div>$/, `${dot}</div>`);
+  }
+
+  function presenceTextHtml(presenceMap, uid, mode, esc, extraStyle) {
+    if (!uid) return "";
+    const m = mode === "short" ? "short" : "full";
+    const info = getPresenceInfo(presenceMap, uid);
+    const txt = m === "short" ? info.shortLabel : info.label;
+    const cls = info.status === "online" ? "on" : "off";
+    const style = extraStyle ? ` style="${extraStyle}"` : "";
+    const hid = !txt ? " hidden" : "";
+    return `<span class="wa-status ${cls}" data-presence-uid="${esc(uid)}" data-presence-mode="${m}"${style}${hid}>${esc(txt)}</span>`;
+  }
+
+  function refreshPresenceDom(presenceMap) {
+    const now = Date.now();
+    document.querySelectorAll("[data-presence-uid]").forEach((el) => {
+      const uid = el.getAttribute("data-presence-uid") || "";
+      const mode = el.getAttribute("data-presence-mode") === "short" ? "short" : "full";
+      const info = getPresenceInfo(presenceMap, uid, now);
+      const txt = mode === "short" ? info.shortLabel : info.label;
+      el.textContent = txt;
+      el.classList.toggle("on", info.status === "online");
+      el.classList.toggle("off", info.status !== "online");
+      el.hidden = !txt;
+    });
+    document.querySelectorAll("[data-presence-dot-uid]").forEach((el) => {
+      const uid = el.getAttribute("data-presence-dot-uid") || "";
+      const info = getPresenceInfo(presenceMap, uid, now);
+      el.classList.toggle("on", info.status === "online");
+      el.classList.toggle("off", info.status === "offline");
+      el.classList.toggle("unk", info.status === "unknown");
+      if (info.label) el.setAttribute("title", info.label);
+      else el.removeAttribute("title");
+    });
   }
 
   function startClock() {
@@ -1364,9 +1461,10 @@
         ${!isSelf ? `<button type="button" class="btn v" style="padding:6px 14px;min-height:34px" data-uid="${esc(uid)}" data-name="${esc(prof.displayName || "")}" data-cat="${esc(prof.cat || "")}" onclick="SapevPortal.openDm(this.dataset.uid,this.dataset.name,this.dataset.cat)">Enviar mensaje directo</button>` : ""}
       </div>
       <div class="soc-prof-hd">
-        ${avatarHtml(prof.photo, prof.displayName, prof.cat, CAT, 78, prof.country, FLAG_IMGS)}
+        ${avatarPresenceHtml(prof.photo, prof.displayName, prof.cat, CAT, 78, prof.country, FLAG_IMGS, ctx.presence, uid, esc)}
         <div>
           <h3 style="margin:0;color:var(--teal);font-size:20px">${esc(prof.displayName || "Voluntario/a")}</h3>
+          <div style="margin-top:3px">${presenceTextHtml(ctx.presence, uid, "full", esc)}</div>
           <div style="margin-top:4px">${catBadgeHtml(prof.cat, CAT, esc)}${prof.cup ? `<b>C.U.P. N° ${esc(prof.cup)}</b>` : ""}</div>
           ${prof.study ? `<div class="hint" style="margin-top:3px">🎓 ${esc(prof.study)}</div>` : ""}
           ${prof.city ? `<div class="hint">📍 ${esc(prof.city)}</div>` : ""}
@@ -1506,12 +1604,15 @@
   }
 
   function renderDirectory(ctx) {
-    const { esc, CAT, FLAG_IMGS, profiles, user } = ctx;
+    const { esc, CAT, FLAG_IMGS, profiles, user, presence } = ctx;
     const isStaff = ctx.scope === "staff";
     const myUid = (user && user.uid) || "";
     const allProfs = (profiles || []).slice().sort((a, b) => String(a.displayName || "").localeCompare(String(b.displayName || ""), "es"));
+    const onlineCount = allProfs.filter((p) => getPresenceInfo(presence, p.uid || p.id || "").status === "online").length;
     const q = ui.dirSearch.trim().toLowerCase();
     const list = allProfs.filter((p) => {
+      const uid = p.uid || p.id || "";
+      if (ui.dirOnlineOnly && getPresenceInfo(presence, uid).status !== "online") return false;
       if (!q) return true;
       const hay = [p.displayName, p.cargos, p.study, p.city, p.interests, p.cup].join(" ").toLowerCase();
       return hay.includes(q);
@@ -1528,17 +1629,19 @@
     const searchBox = `<div class="card" style="padding:14px 16px">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input id="dir_q" type="search" name="sapev_volunteer_lookup" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" style="flex:1;min-width:200px" placeholder="Buscar voluntarios por nombre, área, estudio, ciudad o intereses..." value="${esc(ui.dirSearch)}" oninput="SapevPortal.setDirSearch(this.value)">
+        <button type="button" class="soc-chip${ui.dirOnlineOnly ? " on" : ""}" onclick="SapevPortal.toggleDirOnlineOnly()"><span class="wa-inline-dot on"></span>En línea (${onlineCount})</button>
         ${ui.dirSearch ? `<button type="button" class="btn l" style="padding:6px 12px;min-height:38px" onclick="SapevPortal.setDirSearch('')">Limpiar</button>` : ""}
       </div>
-      <div class="hint" style="margin-top:6px">Mostrando <b>${list.length}</b> de <b>${allProfs.length}</b> voluntario(s) en la comunidad.</div>
+      <div class="hint" style="margin-top:6px">Mostrando <b>${list.length}</b> de <b>${allProfs.length}</b> voluntario(s) · <b>${onlineCount}</b> en línea ahora.</div>
     </div>`;
     const cards = list.map((p) => {
       const uid = p.uid || p.id || "";
       const isSelf = myUid && uid === myUid;
       return `<div class="card dir-card">
-        ${avatarHtml(p.photo, p.displayName, p.cat, CAT, 54, p.country, FLAG_IMGS)}
+        ${avatarPresenceHtml(p.photo, p.displayName, p.cat, CAT, 54, p.country, FLAG_IMGS, presence, uid, esc)}
         <div style="flex:1;min-width:0">
           <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">${catBadgeHtml(p.cat, CAT, esc)}<b style="color:var(--teal)">${esc(p.displayName || "Voluntario/a")}</b>${p.cup ? `<span class="hint">· C.U.P. ${esc(p.cup)}</span>` : ""}</div>
+          <div style="margin-top:2px">${presenceTextHtml(presence, uid, "full", esc)}</div>
           ${p.cargos ? `<div class="hint" style="margin-top:2px">${esc(p.cargos.split("\n")[0])}</div>` : ""}
           ${Number(p.birthMonth) > 0 && Number(p.birthDay) > 0 ? `<div class="hint" style="margin-top:2px">🎂 Cumpleaños: <b>${Number(p.birthDay)} ${MONTHS_SHORT[Number(p.birthMonth) - 1] || ""}</b></div>` : ""}
           ${p.bio ? `<div class="dir-bio">${esc(p.bio.slice(0, 140))}${p.bio.length > 140 ? "…" : ""}</div>` : ""}
@@ -1549,12 +1652,12 @@
           </div>
         </div>
       </div>`;
-    }).join("") || `<div class="card"><p class="hint" style="margin:0">${q ? "No se encontraron voluntarios con ese criterio." : "Todavía no hay otros voluntarios sincronizados en el Directorio."}</p></div>`;
+    }).join("") || `<div class="card"><p class="hint" style="margin:0">${ui.dirOnlineOnly ? "No hay voluntarios en línea con ese criterio ahora mismo." : (q ? "No se encontraron voluntarios con ese criterio." : "Todavía no hay otros voluntarios sincronizados en el Directorio.")}</p></div>`;
     return staffSyncBar + searchBox + `<div class="dir-grid">${cards}</div>`;
   }
 
   function renderDirectMessages(ctx) {
-    const { esc, CAT, FLAG_IMGS, threads, dmMsgs, profiles, user } = ctx;
+    const { esc, CAT, FLAG_IMGS, threads, dmMsgs, profiles, user, presence } = ctx;
     const myUid = (user && user.uid) || "";
     const tList = threads || [];
     const activeThread = tList.find((t) => t.id === ui.selectedThreadId) || null;
@@ -1573,33 +1676,47 @@
     const threadItems = tList.map((t) => {
       const peer = peerOf(t);
       const on = activeThread && activeThread.id === t.id;
+      const pInfo = getPresenceInfo(presence, peer.uid);
       return `<button type="button" class="dm-thread${on ? " on" : ""}" data-id="${esc(t.id)}" onclick="SapevPortal.selectThread(this.dataset.id)">
-        ${avatarHtml(peer.photo, peer.name, peer.cat, CAT, 38, peer.country, FLAG_IMGS)}
+        ${avatarPresenceHtml(peer.photo, peer.name, peer.cat, CAT, 38, peer.country, FLAG_IMGS, presence, peer.uid, esc)}
         <div style="min-width:0;text-align:left;flex:1">
-          <div class="dm-thread-name">${esc(peer.name)}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <span class="dm-thread-name">${esc(peer.name)}</span>
+            ${pInfo.shortLabel ? `<span style="flex-shrink:0;font-size:10.5px">${presenceTextHtml(presence, peer.uid, "short", esc)}</span>` : ""}
+          </div>
           <div class="hint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.lastMsgText || "Sin mensajes aún")}</div>
         </div>
       </button>`;
     }).join("");
 
+    const allContacts = (profiles || []).filter((p) => {
+      const uid = p.uid || p.id || "";
+      return Boolean(uid && (!myUid || uid !== myUid));
+    });
+    const onlineContactsCount = allContacts.filter((p) => getPresenceInfo(presence, p.uid || p.id || "").status === "online").length;
+
     const dq = String(ui.dmSearch || "").trim().toLowerCase();
-    const contacts = (profiles || [])
+    const contacts = allContacts
       .filter((p) => {
-        const uid = p.uid || p.id || "";
-        if (!uid || (myUid && uid === myUid)) return false;
         if (!dq) return true;
         return [p.displayName, p.cargos, p.cup, p.city].join(" ").toLowerCase().includes(dq);
       })
-      .sort((a, b) => String(a.displayName || "").localeCompare(String(b.displayName || ""), "es"));
+      .sort((a, b) => {
+        const ao = getPresenceInfo(presence, a.uid || a.id || "").status === "online" ? 1 : 0;
+        const bo = getPresenceInfo(presence, b.uid || b.id || "").status === "online" ? 1 : 0;
+        if (ao !== bo) return bo - ao;
+        return String(a.displayName || "").localeCompare(String(b.displayName || ""), "es");
+      });
 
     const contactItems = contacts.map((p) => {
       const uid = p.uid || p.id || "";
       const active = activeThread && (activeThread.participants || []).includes(uid);
+      const pInfo = getPresenceInfo(presence, uid);
       return `<button type="button" class="dm-thread${active ? " on" : ""}" data-uid="${esc(uid)}" data-name="${esc(p.displayName || "")}" data-cat="${esc(p.cat || "")}" onclick="SapevPortal.openDm(this.dataset.uid,this.dataset.name,this.dataset.cat)">
-        ${avatarHtml(p.photo, p.displayName, p.cat, CAT, 34, p.country, FLAG_IMGS)}
+        ${avatarPresenceHtml(p.photo, p.displayName, p.cat, CAT, 34, p.country, FLAG_IMGS, presence, uid, esc)}
         <div style="min-width:0;text-align:left;flex:1">
           <div class="dm-thread-name">${esc(p.displayName || "Voluntario/a")}</div>
-          <div class="hint" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.cat ? `C${esc(p.cat)}` : "Voluntario/a"}${p.cup ? ` · C.U.P. ${esc(p.cup)}` : ""}</div>
+          <div class="hint" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${pInfo.label ? presenceTextHtml(presence, uid, "full", esc, "font-size:11px") : `${p.cat ? `C${esc(p.cat)}` : "Voluntario/a"}${p.cup ? ` · C.U.P. ${esc(p.cup)}` : ""}`}</div>
         </div>
       </button>`;
     }).join("") || `<p class="hint" style="padding:6px;margin:0;font-size:12px">${dq ? "Sin coincidencias." : "Aún no hay otros voluntarios sincronizados."}</p>`;
@@ -1620,21 +1737,28 @@
             ${unsend}
           </div>`;
         }).join("") || `<p class="hint" style="margin:8px">Iniciá la conversación con <b>${esc(activePeer.name)}</b>.</p>`)
-      : `<div style="padding:20px;text-align:center"><p class="hint">Elegí un voluntario de la lista de <b>Contactos</b> para iniciar un chat privado 1 a 1.</p></div>`;
+      : `<div style="padding:20px;text-align:center"><p class="hint">Elegí un voluntario de la lista de <b>Contactos</b> para iniciar un chat privado 1 a 1 y ver si está en línea.</p></div>`;
 
+    const activePeerStatus = activePeer ? getPresenceInfo(presence, activePeer.uid) : null;
     return `<div class="card dm-card">
       <div class="dm-wrap">
         <aside class="dm-list">
           ${threadItems ? `<div style="font-weight:700;font-size:12.5px;color:var(--teal);padding:4px 6px 6px">Conversaciones recientes</div>${threadItems}<div style="border-top:1px solid var(--bd);margin:8px 0"></div>` : ""}
-          <div style="font-weight:700;font-size:12.5px;color:var(--teal);padding:2px 6px 6px">Contactos (${contacts.length})</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 6px 6px">
+            <span style="font-weight:700;font-size:12.5px;color:var(--teal)">Contactos (${contacts.length})</span>
+            ${onlineContactsCount > 0 ? `<span class="wa-pill-on"><span class="wa-inline-dot on"></span>${onlineContactsCount} en línea</span>` : ""}
+          </div>
           <input id="dm_q" type="search" name="sapev_dm_contact_lookup" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Filtrar contactos..." value="${esc(ui.dmSearch)}" oninput="SapevPortal.setDmSearch(this.value)" style="margin:0 0 6px;padding:7px 10px;min-height:34px;font-size:12.5px">
           ${contactItems}
         </aside>
         <div class="dm-pane">
           ${activePeer ? `<div class="dm-pane-hd" style="justify-content:space-between">
             <div style="display:flex;align-items:center;gap:10px;min-width:0">
-              ${avatarHtml(activePeer.photo, activePeer.name, activePeer.cat, CAT, 36, activePeer.country, FLAG_IMGS)}
-              <div style="min-width:0"><b style="color:var(--teal)">${esc(activePeer.name)}</b><div class="hint" style="font-size:11.5px">${activePeer.cat ? `Categoría C${esc(activePeer.cat)}` : "Comunidad S.A.Pe.V."}</div></div>
+              ${avatarPresenceHtml(activePeer.photo, activePeer.name, activePeer.cat, CAT, 38, activePeer.country, FLAG_IMGS, presence, activePeer.uid, esc)}
+              <div style="min-width:0">
+                <b style="color:var(--teal)">${esc(activePeer.name)}</b>
+                <div class="hint" style="font-size:11.5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap">${activePeerStatus && activePeerStatus.label ? presenceTextHtml(presence, activePeer.uid, "full", esc, "font-size:11.5px") : (activePeer.cat ? `Categoría C${esc(activePeer.cat)}` : "Comunidad S.A.Pe.V.")}</div>
+              </div>
             </div>
             ${activePeer.uid ? `<button type="button" class="org-link" data-uid="${esc(activePeer.uid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Ver perfil</button>` : ""}
           </div>` : ""}
@@ -1733,16 +1857,19 @@
           : `<button type="button" class="doc-rm" data-id="${esc(activeGroup.id)}" onclick="SapevPortal.askDelGroup(this.dataset.id)">Eliminar</button>`) : ""}
       </div>`;
 
+      const grpOnlineCount = mUids.filter((uid) => getPresenceInfo(ctx.presence, uid).status === "online").length;
       const infoDrawer = ui.groupInfoOpen
         ? `<div class="grp-info-box">
             ${activeGroup.description ? `<p style="margin:0 0 8px;font-size:13.5px">${esc(activeGroup.description)}</p>` : `<p class="hint" style="margin:0 0 8px">Sin descripción cargada.</p>`}
-            <div style="font-weight:700;font-size:12px;color:var(--teal);margin-bottom:6px">Miembros del grupo (${mUids.length})</div>
+            <div style="font-weight:700;font-size:12px;color:var(--teal);margin-bottom:6px">Miembros del grupo (${mUids.length})${grpOnlineCount > 0 ? ` · <span style="color:#047857">${grpOnlineCount} en línea</span>` : ""}</div>
             <div class="grp-chips">${mUids.map((uid) => {
               const prof = (profiles || []).find((p) => (p.uid || p.id) === uid);
               const name = (prof && prof.displayName) || mNames[uid] || (uid === myUid ? "Vos" : "Voluntario/a");
               const cat = (prof && prof.cat) || mCats[uid] || "";
               const clickable = Boolean(prof && uid);
-              return `<span class="grp-chip">${catBadgeHtml(cat, CAT, esc)}<span>${esc(name)}</span>${clickable ? `<button type="button" class="org-link" style="padding:0;font-size:11px;margin-left:4px" data-uid="${esc(uid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Perfil</button>` : ""}</span>`;
+              const pInfo = getPresenceInfo(ctx.presence, uid);
+              const dotCls = pInfo.status === "online" ? "on" : (pInfo.status === "offline" ? "off" : "unk");
+              return `<span class="grp-chip"><span class="wa-inline-dot ${dotCls}" data-presence-dot-uid="${esc(uid)}"></span>${catBadgeHtml(cat, CAT, esc)}<span>${esc(name)}</span>${pInfo.shortLabel ? `<span style="font-size:10.5px;margin-left:2px">${presenceTextHtml(ctx.presence, uid, "short", esc)}</span>` : ""}${clickable ? `<button type="button" class="org-link" style="padding:0;font-size:11px;margin-left:4px" data-uid="${esc(uid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Perfil</button>` : ""}</span>`;
             }).join("")}</div>
           </div>`
         : "";
@@ -1755,8 +1882,9 @@
             ? `<div class="vchat-actions"><button type="button" data-gid="${esc(activeGroup.id)}" data-mid="${esc(m.id)}" onclick="SapevPortal.confirmUnsendGroupMsg(this.dataset.gid,this.dataset.mid)">Confirmar</button><button type="button" onclick="SapevPortal.cancelUnsendGroupMsg()">No</button></div>`
             : `<div class="vchat-actions"><button type="button" data-mid="${esc(m.id)}" onclick="SapevPortal.askUnsendGroupMsg(this.dataset.mid)">Anular</button></div>`)
           : "";
+        const sDot = !own && m.senderUid ? `<span class="wa-inline-dot ${getPresenceInfo(ctx.presence, m.senderUid).status === "online" ? "on" : "off"}" data-presence-dot-uid="${esc(m.senderUid)}"></span>` : "";
         return `<div class="vchat-msg ${own ? "own" : ""} ${ret ? "retracted" : ""}">
-          <div class="vchat-meta"><span>${own ? "<b>Vos</b>" : `${catBadgeHtml(m.senderCat, CAT, esc)}<b>${esc(m.senderName || "Voluntario/a")}</b>`}</span><span>${timeAgo(m.at)}</span></div>
+          <div class="vchat-meta"><span style="display:inline-flex;align-items:center;gap:4px">${own ? "<b>Vos</b>" : `${sDot}${catBadgeHtml(m.senderCat, CAT, esc)}<b>${esc(m.senderName || "Voluntario/a")}</b>`}</span><span>${timeAgo(m.at)}</span></div>
           <div>${ret ? "🚫 Mensaje anulado" : esc(m.t || "")}</div>
           ${unsend}
         </div>`;
@@ -1767,7 +1895,7 @@
             <span class="grp-av">${esc(groupInitials(activeGroup.name))}</span>
             <div style="min-width:0">
               <b style="color:var(--teal)">${esc(activeGroup.name || "Grupo")}</b>
-              <div class="hint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${mUids.length} miembro(s)${activeGroup.description ? ` · ${esc(activeGroup.description)}` : ""}</div>
+              <div class="hint" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${mUids.length} miembro(s)${grpOnlineCount > 0 ? ` · <span style="color:#047857;font-weight:700">${grpOnlineCount} en línea</span>` : ""}${activeGroup.description ? ` · ${esc(activeGroup.description)}` : ""}</div>
             </div>
           </div>
           ${headerActions}
@@ -2377,6 +2505,8 @@
     resetState,
     stopClock,
     stopTaskClock,
+    getPresenceInfo,
+    refreshPresenceDom,
     getState: () => ui,
     setContext: (ctx) => { lastCtx = ctx; },
 
@@ -2422,6 +2552,10 @@
     },
     setDirSearch(val) {
       ui.dirSearch = String(val || "");
+      if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
+    },
+    toggleDirOnlineOnly() {
+      ui.dirOnlineOnly = !ui.dirOnlineOnly;
       if (lastCtx && lastCtx.onRender) lastCtx.onRender(true);
     },
     setDmSearch(val) {

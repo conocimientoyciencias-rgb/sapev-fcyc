@@ -89,4 +89,13 @@ assert.ok(fsRules.includes("countdownMessage") && fsRules.includes("isStrLen(dat
 assert.ok(fbJs.includes("countdownMessage") && fbJs.includes("clip(String(countdownMessageOpt"), "sapev-firebase.js must sanitize countdownMessage");
 assert.ok(indexHtml.includes("esc(meta.customMsg)") && indexHtml.includes("updateCountdownNodes") && indexHtml.includes("textContent = pad2("), "index.html must escape countdownMessage and update timer digits safely via textContent");
 
-console.log("ALL_SECURITY_UNIT_TESTS_PASSED (12/12)");
+// 13. Zero-PII active credential counter & WhatsApp-style chat presence
+assert.ok(/match \/presence\/\{uid\} \{[\s\S]*?allow get: if isValidId\(uid\) && canUseVolunteerChat\(\);[\s\S]*?allow list: if canUseVolunteerChat\(\);/.test(fsRules), "presence get/list must be restricted to active volunteers and staff");
+assert.ok(/match \/config\/presence_summary \{[\s\S]*?allow get: if true;[\s\S]*?allow list: if false;[\s\S]*?allow create, update: if isStaff\(\)/.test(fsRules), "presence_summary must allow public single-doc get only and restrict writes to staff");
+assert.ok(fsRules.includes("data.activeCount >= 0") && fsRules.includes("data.activeCount <= 50000"), "presence_summary must bound activeCount");
+assert.ok(fsRules.includes("data.keys().hasOnly(['role', 'online', 'lastSeen'])"), "presence docs must stay zero-PII");
+assert.ok(/async signOutApplicant\(\) \{\s*await this\.clearPresence\("applicant"\);/.test(fbJs) && /async signOutStaff\(\) \{\s*await this\.clearPresence\("staff"\);/.test(fbJs), "clearPresence must run before fbSignOut");
+assert.ok(indexHtml.includes('id="presenceBar"') && indexHtml.includes("Personal Activo") && indexHtml.includes("numEl.textContent ="), "index.html must render Personal Activo safely via textContent");
+assert.ok(read("sapev-portal.js").includes("getPresenceInfo") && read("sapev-portal.js").includes("Últ. vez "), "sapev-portal.js must provide WhatsApp-style last-seen formatting");
+
+console.log("ALL_SECURITY_UNIT_TESTS_PASSED (13/13)");
