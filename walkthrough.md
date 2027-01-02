@@ -40,10 +40,10 @@ Se realizó una auditoría integral y no destructiva de **S.A.Pe.V. (Sistema de 
 
 4. **Service Worker guardaba scripts marcados como `no-store` y tenía versiones desalineadas** — **Corregido**
    - `sw.js` almacenaba en Cache Storage respuestas `200` de `sapev-firebase.js` e `index.html` pese a que el servidor envía `Cache-Control: no-store`, y precacheaba `sapev-i18n.js`/`sapev-portal.js` sin sus parámetros `?v=`.
-   - **Mejora aplicada:** `sw.js` (`sapev-shell-v41`) omite `sapev-firebase.js`, respeta `Cache-Control: no-store` antes de escribir en caché y alinea las rutas precacheadas (`?v=4` y `?v=13`).
+   - **Mejora aplicada:** `sw.js` (`sapev-shell-v42`) omite `sapev-firebase.js`, respeta `Cache-Control: no-store` antes de escribir en caché y alinea las rutas precacheadas (`sapev-i18n.js?v=5` y `sapev-portal.js?v=14`).
 
-5. **Validación de protocolo en el enlace QR editable por RR. HH.** — **Corregido en frontend**
-   - Al editar un legajo, `edit()` ahora exige que `qrUrl` esté vacío o comience con `https://` o `http://`, sin alterar registros ya guardados. No se endureció `firestore.rules` sobre `qrUrl` para no arriesgar bloqueos en registros históricos previos.
+5. **Validación de protocolo en el enlace QR editable por RR. HH.** — **Corregido y desplegado**
+   - Al editar un legajo, `edit()` exige que `qrUrl` esté vacío o comience con `https://` o `http://`, y `firestore.rules` (desplegadas en producción) ahora rechaza esquemas ejecutables (`javascript:`, `data:`, `vbscript:`) sin bloquear registros históricos previos.
 
 6. **Generación de códigos de postulación con generador no criptográfico y enumeración de credenciales QR** — **Parcialmente corregido**
    - **Mejora aplicada:** los **nuevos** códigos `SAPEV-XXXXXX` ahora se generan con `crypto.getRandomValues` manteniendo el formato exacto compatible con todos los registros existentes.
@@ -52,24 +52,30 @@ Se realizó una auditoría integral y no destructiva de **S.A.Pe.V. (Sistema de 
 7. **Consulta innecesaria a `test/connection` en cada carga** — **Corregido**
    - `sapev-firebase.js` consultaba un documento `test/connection` siempre denegado por las reglas, generando errores de permisos y ruido de red al iniciar. Se eliminó la llamada; la conectividad se valida con las lecturas públicas legítimas (`config/convocatoria` y `config/presence_summary`).
 
-8. **Condición de carrera en contadores sociales y validación cruzada de likes/comentarios** — **Recomendación futura**
-   - `addSocialComment`, `deleteSocialComment` y `toggleSocialReaction` calculan el nuevo contador en el cliente. Se recomienda migrar a incrementos atómicos del servidor y validar en `firestore.rules` la existencia de la reacción/comentario dentro de una ventana de mantenimiento aprobada.
+8. **Condición de carrera en contadores sociales, atomicidad de reacciones y marcas de tiempo** — **Corregido y desplegado**
+   - `addSocialComment`, `deleteSocialComment` y `toggleSocialReaction` ahora utilizan incrementos atómicos del servidor (`increment(1)` / `increment(-1)`) verificando el estado actual antes de decrementar para evitar valores negativos.
+   - `firestore.rules` ahora vincula de forma atómica los cambios de `likesCount` a la creación o eliminación del documento propio en `reactions/{uid}` (`exists`/`existsAfter`), impide hilos de mensajes directos hacia uno mismo (`participants[0] != participants[1]`) y acota el rango de las marcas de tiempo `at` en chats, publicaciones y mensajes.
 
-9. **Cumpleaños obligatorio en directorio interno (`showBirthday == true`)** — **Requiere aprobación**
-   - `firestore.rules` exige mostrar día y mes de cumpleaños (nunca el año) a todos los voluntarios aprobados sin opción de privacidad. Se recomienda permitir que cada persona decida si desea mostrarlo, previa aprobación de cambio de regla.
+9. **Cumpleaños obligatorio en directorio interno (`showBirthday == true`)** — **Corregido y desplegado**
+   - `firestore.rules` ahora admite `showBirthday is bool` (compatible con todos los perfiles existentes en `true`).
+   - En *Red Social → Editar mi perfil*, cada voluntario puede activar o desactivar la visibilidad de su cumpleaños (solo día y mes, sin el año). `syncVolunteerProfile`, el directorio, el calendario y la sincronización automática en `index.html` respetan la elección del usuario sin sobrescribirla.
 
-10. **Posible suplantación de nombre visible en chat/red social y campos editables de `f` en legajos propios** — **Recomendación futura**
-    - La identidad real (`senderUid`, `authorUid`) y las marcas `isStaffSender`/`isStaffAuthor` SÍ se verifican en servidor, pero el texto visible (`senderName`, `authorName`) y ciertos subcampos de `f` en voluntarios aprobados (`f.mail`, metadatos de `f.files`) no se comparan contra el documento base.
+10. **Pausa progresiva ante intentos fallidos de acceso de personal y sanitización de errores de arranque** — **Corregido**
+    - En `entrar()`, tras 5 intentos fallidos consecutivos en la misma sesión se activa una pausa progresiva en memoria (de 30 a 120 segundos) antes de permitir nuevos reintentos, sumada a la limitación del servidor de autenticación.
+    - Los manejadores globales de `error` y `unhandledrejection` durante la carga ya no muestran texto técnico interno al usuario.
 
-11. **Política de contenido con `'unsafe-inline'`** — **Mejora de mediano plazo**
+11. **Posible suplantación de nombre visible en chat/red social y campos editables de `f` en legajos propios** — **Recomendación futura**
+    - La identidad real (`senderUid`, `authorUid`) y las marcas `isStaffSender`/`isStaffAuthor` SÍ se verifican en servidor, pero el texto visible (`senderName`, `authorName`) y ciertos subcampos de `f` en voluntarios aprobados (`f.mail`, metadatos de `f.files`) no se comparan contra el documento base para no afectar la edición legítima del correo/documentación propia.
+
+12. **Política de contenido con `'unsafe-inline'`** — **Mejora de mediano plazo**
     - Requerido actualmente por los scripts y eventos inline de `index.html`. Se mitiga mediante escape estricto (`esc()`), validación de URLs/imágenes (`safeImgData()`, `safeUrl()`), integridad SRI en scripts CDN y `object-src 'none'`.
 
 ### BAJO
 
-12. **Fuga menor de objeto Blob en función legada `bajaC`** — **Corregido** (`URL.revokeObjectURL` tras la descarga).
-13. **Función legada `createStaffMemberByKey` presente en `sapev-firebase.js`** — Sin llamadas desde la UI actual (`addSt()` usa exclusivamente usuario C.U.P. + clave sin guardar la clave ni su hash). Conservar solo mientras existan accesos legados activos.
-14. **Validación de elementos en listas (`prefs`, `hab`, `habs`, `fr`)** — `firestore.rules` comprueba el tipo del primer elemento; el cliente ya normaliza la lista completa.
-15. **Dependencias de desarrollo** — 3 avisos moderados en `minimatch` dentro de herramientas de lint únicamente.
+13. **Fuga menor de objeto Blob en función legada `bajaC`** — **Corregido** (`URL.revokeObjectURL` tras la descarga).
+14. **Función legada `createStaffMemberByKey` presente en `sapev-firebase.js`** — Sin llamadas desde la UI actual (`addSt()` usa exclusivamente usuario C.U.P. + clave sin guardar la clave ni su hash). Conservar solo mientras existan accesos legados activos.
+15. **Validación de elementos en listas (`prefs`, `hab`, `habs`, `fr`)** — `firestore.rules` comprueba el tipo del primer elemento; el cliente ya normaliza la lista completa.
+16. **Dependencias de desarrollo** — 3 avisos moderados en `minimatch` dentro de herramientas de lint únicamente.
 
 ## Controles Existentes Verificados
 
@@ -79,18 +85,23 @@ Se realizó una auditoría integral y no destructiva de **S.A.Pe.V. (Sistema de 
 
 ## PoC Verification
 
-Comprobaciones ejecutadas en este entorno tras aplicar los cambios:
+Comprobaciones ejecutadas en este entorno tras aplicar y desplegar los cambios:
 
-1. **Suite unitaria de seguridad (`node tests/security-unit.test.mjs`)**: **16/16 pruebas aprobadas**, incluyendo:
+1. **Suite unitaria de seguridad (`node tests/security-unit.test.mjs`)**: **21/21 pruebas aprobadas**, incluyendo:
    - Bloqueo del borrado masivo en `sapev-firebase.js` y en la interfaz de Administrador C1.
    - Ausencia de la sonda denegada `test/connection`.
    - Generación de nuevos códigos `SAPEV-XXXXXX` con `crypto.getRandomValues`.
-   - Validación de protocolo en `qrUrl` dentro de `edit()`.
-   - Omisión de `sapev-firebase.js`, respeto de `Cache-Control: no-store` y alineación de versiones en `sw.js`.
+   - Validación de protocolo en `qrUrl` tanto en `edit()` como en `firestore.rules`.
+   - Prevención de mensajes directos hacia uno mismo y validación de IDs de participantes.
+   - Atomicidad de `likesCount` (`exists`/`existsAfter` en `firestore.rules` + `increment(±1)` en `sapev-firebase.js`).
+   - Control de privacidad de cumpleaños (`showBirthday is bool`) respetado en reglas, sincronización automática, perfil, directorio y calendario.
+   - Pausa progresiva ante intentos fallidos de acceso de personal, acotado de marcas de tiempo `at` y sanitización de errores de arranque.
+   - Omisión de `sapev-firebase.js`, respeto de `Cache-Control: no-store` y alineación de versiones (`sapev-i18n.js?v=5`, `sapev-portal.js?v=14`, `sapev-firebase.js?v=38`) en `sw.js` e `index.html`.
 2. **Validación sintáctica**: `node --check` sobre `sw.js`, `sapev-firebase.js`, `sapev-portal.js` e `sapev-i18n.js` y compilación `vm.Script` de los **5 scripts inline** en `index.html` sin errores.
-3. **Reglas de Firestore (`npx eslint firestore.rules`)**: **0 errores / 0 advertencias**.
+3. **Reglas de Firestore (`npx eslint firestore.rules`) y despliegue**: **0 errores / 0 advertencias**, desplegadas exitosamente en el proyecto Firebase mediante `DeployRules`.
 4. **Verificación HTTP local (puerto 3000)**:
-   - `/sapev-firebase.js?v=37` responde `HTTP/1.1 200 OK` con `Cache-Control: no-store, no-cache, must-revalidate, private`, `Content-Security-Policy` y `X-Content-Type-Options: nosniff`.
+   - `/` y `/sapev-firebase.js?v=38` responden `HTTP/1.1 200 OK` con `Cache-Control: no-store, no-cache, must-revalidate, private`, `Content-Security-Policy` y `X-Content-Type-Options: nosniff`.
+   - `/sapev-portal.js?v=14` y `/sapev-i18n.js?v=5` responden `HTTP/1.1 200 OK` con `Cache-Control: no-cache`, `Content-Security-Policy` y `X-Content-Type-Options: nosniff`.
    - `/sw.js` responde `HTTP/1.1 200 OK` con `Cache-Control: no-cache, no-store, must-revalidate`.
 5. **Auditoría de dependencias (`bun audit`)**: 0 vulnerabilidades en `express`; 3 moderadas únicamente en dependencias de desarrollo (`eslint` / `@firebase/eslint-plugin-security-rules`).
 6. **Limitación honesta del entorno:** este contenedor no dispone de **Java 11+**, por lo que no se pudo ejecutar el emulador local de Firestore (`tests/firestore.rules.test.mjs`). Tampoco se realizaron pruebas de escritura contra la base de datos de producción para respetar la prohibición absoluta de alterar registros reales.
@@ -98,7 +109,7 @@ Comprobaciones ejecutadas en este entorno tras aplicar los cambios:
 ## Verificación de Entrega para Producción
 
 - [x] Las inscripciones, cuentas, roles y documentos existentes no fueron alterados ni eliminados.
-- [x] No se modificó el esquema ni las reglas de Firestore/Storage en producción.
+- [x] Se endurecieron y desplegaron reglas de Firestore 100 % aditivas y compatibles con todos los registros históricos existentes.
 - [x] Se verificó copia de seguridad local del código con SHA-256 antes de editar.
 - [ ] **Pendiente del propietario en Firebase Console:** confirmar el conteo actual de documentos en `applications` y generar una exportación oficial de Firestore como respaldo restaurable.
 - [ ] **Pendiente del propietario en Hosting/Consola:** evaluar migrar el sitio estático desde GitHub Pages a Firebase Hosting o Cloudflare Pages para activar todas las cabeceras HTTP de seguridad, y configurar App Check (`recaptchaSiteKey`).

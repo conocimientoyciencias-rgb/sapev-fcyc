@@ -289,7 +289,7 @@ service cloud.firestore {
         isStrLen(data.cup, 60) &&
         isStrLen(data.cargos, 2000) &&
         isStrLen(data.rot, 40) &&
-        isStrLen(data.qrUrl, 500) &&
+        isStrLen(data.qrUrl, 500) && !data.qrUrl.lower().matches('^\\s*(javascript|data|vbscript):.*') &&
         isSafeRasterDataUrl(data.qrImg, 160000) &&
         data.cred is bool &&
         data.credAt is number &&
@@ -345,7 +345,7 @@ service cloud.firestore {
         isSafeRasterDataUrl(data.photo, 195000) &&
         data.birthMonth is number && data.birthMonth >= 0 && data.birthMonth <= 12 &&
         data.birthDay is number && data.birthDay >= 0 && data.birthDay <= 31 &&
-        data.showBirthday == true &&
+        data.showBirthday is bool &&
         data.updatedAt is timestamp;
     }
 
@@ -359,7 +359,7 @@ service cloud.firestore {
         isStrLen(data.senderUid, 128) &&
         isStrLen(data.appCode, 40) &&
         data.retracted is bool &&
-        data.at is number &&
+        data.at is number && data.at >= 0 && data.at <= 4102444800000 &&
         data.createdAt is timestamp;
     }
 
@@ -514,7 +514,7 @@ service cloud.firestore {
         isSafeHttpUrl(data.link, 500) &&
         data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 100000 &&
         data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000 &&
-        data.at is number &&
+        data.at is number && data.at >= 0 && data.at <= 4102444800000 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -527,7 +527,7 @@ service cloud.firestore {
         isStrLen(data.authorCat, 10) &&
         data.isStaffAuthor is bool &&
         isStrLen(data.text, 1000) && data.text.size() >= 1 &&
-        data.at is number &&
+        data.at is number && data.at >= 0 && data.at <= 4102444800000 &&
         data.createdAt is timestamp;
     }
 
@@ -559,7 +559,8 @@ service cloud.firestore {
       return data.keys().hasAll(['participants', 'names', 'cats', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'updatedAt']) &&
         data.keys().hasOnly(['participants', 'names', 'cats', 'lastMsgText', 'lastMsgAt', 'lastMsgBy', 'updatedAt']) &&
         data.participants is list && data.participants.size() == 2 &&
-        data.participants[0] is string && data.participants[1] is string &&
+        isValidId(data.participants[0]) && isValidId(data.participants[1]) &&
+        data.participants[0] != data.participants[1] &&
         data.names is map && data.names.keys().size() <= 4 &&
         data.cats is map && data.cats.keys().size() <= 4 &&
         isStrLen(data.lastMsgText, 200) &&
@@ -575,7 +576,7 @@ service cloud.firestore {
         isStrLen(data.senderName, 200) &&
         isStrLen(data.t, 2000) &&
         data.retracted is bool &&
-        data.at is number &&
+        data.at is number && data.at >= 0 && data.at <= 4102444800000 &&
         data.createdAt is timestamp;
     }
 
@@ -639,7 +640,7 @@ service cloud.firestore {
         isStrLen(data.senderCat, 10) &&
         isStrLen(data.t, 2000) &&
         data.retracted is bool &&
-        data.at is number &&
+        data.at is number && data.at >= 0 && data.at <= 4102444800000 &&
         data.createdAt is timestamp;
     }
 
@@ -804,9 +805,14 @@ service cloud.firestore {
           ((existing().authorUid == request.auth.uid || isAdmin()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'tag', 'link', 'updatedAt'])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
-            incoming().likesCount >= 0 &&
-            incoming().likesCount <= existing().likesCount + 1 &&
-            incoming().likesCount + 1 >= existing().likesCount) ||
+            incoming().likesCount >= 0 && (
+              (incoming().likesCount == existing().likesCount + 1 &&
+                !exists(/databases/$(database)/documents/social_posts/$(postId)/reactions/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/social_posts/$(postId)/reactions/$(request.auth.uid))) ||
+              (incoming().likesCount == existing().likesCount - 1 &&
+                exists(/databases/$(database)/documents/social_posts/$(postId)/reactions/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/social_posts/$(postId)/reactions/$(request.auth.uid)))
+            )) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
             incoming().commentsCount >= 0 &&
             incoming().commentsCount <= existing().commentsCount + 1 &&

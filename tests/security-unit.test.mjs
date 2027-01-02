@@ -112,6 +112,29 @@ assert.ok(indexHtml.includes("!/^https?:\\/\\//i.test(rawQrUrl)"), "edit() must 
 const swJs = read("sw.js");
 assert.ok(swJs.includes('url.pathname.endsWith("/sapev-firebase.js")'), "sw.js must bypass sapev-firebase.js");
 assert.ok(swJs.includes('!cc.includes("no-store")'), "sw.js must not cache responses marked no-store");
-assert.ok(swJs.includes("./sapev-i18n.js?v=4") && swJs.includes("./sapev-portal.js?v=13"), "sw.js precache URLs must match index.html query versions");
+assert.ok(swJs.includes("./sapev-i18n.js?v=5") && swJs.includes("./sapev-portal.js?v=14"), "sw.js precache URLs must match index.html query versions");
+assert.ok(indexHtml.includes("./sapev-i18n.js?v=5") && indexHtml.includes("./sapev-portal.js?v=14") && indexHtml.includes("./sapev-firebase.js?v=38"), "index.html must reference bumped asset versions");
 
-console.log("ALL_SECURITY_UNIT_TESTS_PASSED (16/16)");
+// 17. qrUrl dangerous URI scheme guard in firestore.rules
+assert.ok(fsRules.includes("!data.qrUrl.lower().matches('^\\\\s*(javascript|data|vbscript):.*')"), "firestore.rules must reject javascript/data/vbscript schemes in qrUrl");
+
+// 18. Direct thread self-DM prevention and valid participant IDs
+assert.ok(fsRules.includes("data.participants[0] != data.participants[1]") && fsRules.includes("isValidId(data.participants[0]) && isValidId(data.participants[1])"), "firestore.rules must prevent self-DM and malformed participant IDs");
+
+// 19. Social reaction counter atomicity (rules exists/existsAfter + client increment())
+assert.ok(fsRules.includes("existsAfter(/databases/$(database)/documents/social_posts/$(postId)/reactions/$(request.auth.uid))") && fsRules.includes("!existsAfter(/databases/$(database)/documents/social_posts/$(postId)/reactions/$(request.auth.uid))"), "firestore.rules must bind likesCount changes to caller's reaction document");
+assert.ok(fbJs.includes("increment(1)") && fbJs.includes("increment(-1)"), "sapev-firebase.js must use atomic increment() for social counters");
+
+// 20. Birthday privacy opt-out honored across rules, sync, and portal UI
+assert.ok(fsRules.includes("data.showBirthday is bool"), "firestore.rules must allow volunteers to opt out of birthday display");
+assert.ok(fbJs.includes("existingProfile.showBirthday !== false"), "syncVolunteerProfile must preserve showBirthday: false");
+const portalJs = read("sapev-portal.js");
+assert.ok(portalJs.includes("pr_show_bday") && portalJs.includes("p.showBirthday === false") && portalJs.includes("myProf.showBirthday !== false"), "sapev-portal.js must provide and respect birthday privacy toggle");
+assert.ok(!indexHtml.includes("mine.showBirthday === false") && !indexHtml.includes("p.showBirthday === false"), "index.html auto-sync must never overwrite showBirthday: false back to true");
+
+// 21. Progressive staff login backoff, timestamp bounds, and sanitized startup errors
+assert.ok(indexHtml.includes("staffFailCount") && indexHtml.includes("staffLockUntil"), "index.html must apply progressive backoff on consecutive failed staff logins");
+assert.ok(fsRules.includes("data.at >= 0 && data.at <= 4102444800000"), "firestore.rules must bound client 'at' timestamps");
+assert.ok(!indexHtml.includes('"Error al iniciar la nube: " + ev.message') && !indexHtml.includes('"Error al iniciar la nube: " + msg'), "index.html startup error handlers must not leak raw internal error text");
+
+console.log("ALL_SECURITY_UNIT_TESTS_PASSED (21/21)");

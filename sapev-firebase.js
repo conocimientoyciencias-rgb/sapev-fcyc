@@ -28,6 +28,7 @@ import {
   orderBy,
   limit,
   onSnapshot,
+  increment,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js";
 import {
@@ -3016,6 +3017,7 @@ export const SapevCloud = {
     const rawPhoto = safeRasterDataUrl(extra.photo, 195000)
       || safeRasterDataUrl(f.foto, 195000)
       || safeRasterDataUrl(existingProfile.photo, 195000);
+    const showBirthday = extra.showBirthday !== undefined ? Boolean(extra.showBirthday) : (existingProfile.showBirthday !== false);
     const payload = {
       uid,
       appCode: clip(appObj.code || existingProfile.appCode || "", 40),
@@ -3032,7 +3034,7 @@ export const SapevCloud = {
       photo: rawPhoto,
       birthMonth,
       birthDay,
-      showBirthday: true,
+      showBirthday,
       updatedAt: serverTimestamp(),
     };
     try {
@@ -3273,7 +3275,7 @@ export const SapevCloud = {
         createdAt: serverTimestamp(),
       });
       batch.update(doc(db, "social_posts", postId), {
-        commentsCount: Math.max(0, Number(currentCount) || 0) + 1,
+        commentsCount: increment(1),
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
@@ -3282,24 +3284,29 @@ export const SapevCloud = {
     }
   },
 
-  async deleteSocialComment(postId, commentId, currentCount = 0, scope = "applicant") {
+  async deleteSocialComment(postId, commentId, _currentCount = 0, scope = "applicant") {
     const { db, auth } = ctxForScope(scope);
     if (!auth.currentUser || !postId || !commentId) return;
     const path = `social_posts/${postId}/comments/${commentId}`;
+    const pRef = doc(db, "social_posts", postId);
     try {
+      const pSnap = await getDoc(pRef).catch(() => null);
+      const liveCount = Number(pSnap && pSnap.exists() ? (pSnap.data()?.commentsCount || 0) : 0);
       const batch = writeBatch(db);
       batch.delete(doc(db, "social_posts", postId, "comments", commentId));
-      batch.update(doc(db, "social_posts", postId), {
-        commentsCount: Math.max(0, (Number(currentCount) || 0) - 1),
-        updatedAt: serverTimestamp(),
-      });
+      if (liveCount > 0) {
+        batch.update(pRef, {
+          commentsCount: increment(-1),
+          updatedAt: serverTimestamp(),
+        });
+      }
       await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path, auth);
     }
   },
 
-  async toggleSocialReaction(postId, kind, authorName, currentCount = 0, scope = "applicant") {
+  async toggleSocialReaction(postId, kind, authorName, _currentCount = 0, scope = "applicant") {
     const { db, auth } = ctxForScope(scope);
     const user = auth.currentUser;
     if (!user || !postId) return;
@@ -3307,14 +3314,20 @@ export const SapevCloud = {
     const rRef = doc(db, "social_posts", postId, "reactions", user.uid);
     const pRef = doc(db, "social_posts", postId);
     try {
-      const snap = await getDoc(rRef).catch(() => null);
+      const [snap, pSnap] = await Promise.all([
+        getDoc(rRef).catch(() => null),
+        getDoc(pRef).catch(() => null),
+      ]);
+      const liveLikes = Number(pSnap && pSnap.exists() ? (pSnap.data()?.likesCount || 0) : 0);
       const batch = writeBatch(db);
       if (snap && snap.exists() && snap.data()?.kind === safeKind) {
         batch.delete(rRef);
-        batch.update(pRef, {
-          likesCount: Math.max(0, (Number(currentCount) || 0) - 1),
-          updatedAt: serverTimestamp(),
-        });
+        if (liveLikes > 0) {
+          batch.update(pRef, {
+            likesCount: increment(-1),
+            updatedAt: serverTimestamp(),
+          });
+        }
       } else {
         const wasReacted = Boolean(snap && snap.exists());
         batch.set(rRef, {
@@ -3325,7 +3338,7 @@ export const SapevCloud = {
         });
         if (!wasReacted) {
           batch.update(pRef, {
-            likesCount: Math.max(0, Number(currentCount) || 0) + 1,
+            likesCount: increment(1),
             updatedAt: serverTimestamp(),
           });
         }

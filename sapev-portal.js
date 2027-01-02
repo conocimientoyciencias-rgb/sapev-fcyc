@@ -405,6 +405,7 @@
       bio: null,
       interests: null,
       links: null,
+      showBirthday: null,
       evTitle: "",
       evDate: "",
       evTime: "",
@@ -997,6 +998,7 @@
     ui.drafts.bio = null;
     ui.drafts.interests = null;
     ui.drafts.links = null;
+    ui.drafts.showBirthday = null;
     ui.drafts.dmText = "";
     ui.drafts.groupName = "";
     ui.drafts.groupDesc = "";
@@ -1020,9 +1022,9 @@
     const targetTz = isValidTimeZone(viewerTz) ? viewerTz : DEFAULT_TZ;
     const out = [];
     const seen = new Set();
-    // 1) Cumpleaños automáticos y obligatorios de todos los voluntarios (solo día y mes, sin año ni PII)
+    // 1) Cumpleaños de voluntarios que eligen mostrarlo (solo día y mes, sin año ni PII)
     for (const p of profiles || []) {
-      if (!p) continue;
+      if (!p || p.showBirthday === false) continue;
       const bm = Number(p.birthMonth) || 0;
       const bd = Number(p.birthDay) || 0;
       if (bm < 1 || bm > 12 || bd < 1 || bd > 31) continue;
@@ -1468,7 +1470,7 @@
           <div style="margin-top:4px">${catBadgeHtml(prof.cat, CAT, esc)}${prof.cup ? `<b>C.U.P. N° ${esc(prof.cup)}</b>` : ""}</div>
           ${prof.study ? `<div class="hint" style="margin-top:3px">🎓 ${esc(prof.study)}</div>` : ""}
           ${prof.city ? `<div class="hint">📍 ${esc(prof.city)}</div>` : ""}
-          ${Number(prof.birthMonth) > 0 && Number(prof.birthDay) > 0 ? `<div class="hint" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span>🎂 Cumpleaños: <b>${Number(prof.birthDay)} ${MONTHS_SHORT[Number(prof.birthMonth) - 1] || ""}</b></span><button type="button" class="org-link" onclick="SapevPortal.openBirthdayInCalendar(${Number(prof.birthMonth)},${Number(prof.birthDay)})">Ver en Calendario →</button></div>` : ""}
+          ${prof.showBirthday !== false && Number(prof.birthMonth) > 0 && Number(prof.birthDay) > 0 ? `<div class="hint" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span>🎂 Cumpleaños: <b>${Number(prof.birthDay)} ${MONTHS_SHORT[Number(prof.birthMonth) - 1] || ""}</b></span><button type="button" class="org-link" onclick="SapevPortal.openBirthdayInCalendar(${Number(prof.birthMonth)},${Number(prof.birthDay)})">Ver en Calendario →</button></div>` : ""}
         </div>
       </div>
       ${prof.cargos ? `<div class="soc-prof-block"><b>Cargos:</b><br>${esc(prof.cargos).replace(/\n/g, "<br>")}</div>` : ""}
@@ -1643,12 +1645,12 @@
           <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">${catBadgeHtml(p.cat, CAT, esc)}<b style="color:var(--teal)">${esc(p.displayName || "Voluntario/a")}</b>${p.cup ? `<span class="hint">· C.U.P. ${esc(p.cup)}</span>` : ""}</div>
           <div style="margin-top:2px">${presenceTextHtml(presence, uid, "full", esc)}</div>
           ${p.cargos ? `<div class="hint" style="margin-top:2px">${esc(p.cargos.split("\n")[0])}</div>` : ""}
-          ${Number(p.birthMonth) > 0 && Number(p.birthDay) > 0 ? `<div class="hint" style="margin-top:2px">🎂 Cumpleaños: <b>${Number(p.birthDay)} ${MONTHS_SHORT[Number(p.birthMonth) - 1] || ""}</b></div>` : ""}
+          ${p.showBirthday !== false && Number(p.birthMonth) > 0 && Number(p.birthDay) > 0 ? `<div class="hint" style="margin-top:2px">🎂 Cumpleaños: <b>${Number(p.birthDay)} ${MONTHS_SHORT[Number(p.birthMonth) - 1] || ""}</b></div>` : ""}
           ${p.bio ? `<div class="dir-bio">${esc(p.bio.slice(0, 140))}${p.bio.length > 140 ? "…" : ""}</div>` : ""}
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
             <button type="button" class="btn l" style="padding:5px 12px;min-height:32px;font-size:12.5px" data-uid="${esc(uid)}" onclick="SapevPortal.openProfile(this.dataset.uid)">Ver perfil</button>
             ${!isSelf && uid ? `<button type="button" class="btn v" style="padding:5px 12px;min-height:32px;font-size:12.5px" data-uid="${esc(uid)}" data-name="${esc(p.displayName || "")}" data-cat="${esc(p.cat || "")}" onclick="SapevPortal.openDm(this.dataset.uid,this.dataset.name,this.dataset.cat)">Mensaje directo</button>` : ""}
-            ${Number(p.birthMonth) > 0 && Number(p.birthDay) > 0 ? `<button type="button" class="btn l" style="padding:5px 10px;min-height:32px;font-size:12px" onclick="SapevPortal.openBirthdayInCalendar(${Number(p.birthMonth)},${Number(p.birthDay)})">📅 Calendario</button>` : ""}
+            ${p.showBirthday !== false && Number(p.birthMonth) > 0 && Number(p.birthDay) > 0 ? `<button type="button" class="btn l" style="padding:5px 10px;min-height:32px;font-size:12px" onclick="SapevPortal.openBirthdayInCalendar(${Number(p.birthMonth)},${Number(p.birthDay)})">📅 Calendario</button>` : ""}
           </div>
         </div>
       </div>`;
@@ -1934,6 +1936,7 @@
     const bioVal = d.bio !== null ? d.bio : (myProf.bio || "");
     const intVal = d.interests !== null ? d.interests : (myProf.interests || "");
     const lkVal = d.links !== null ? d.links : (myProf.links || "");
+    const showBdayVal = d.showBirthday !== null ? Boolean(d.showBirthday) : (myProf.showBirthday !== false);
     return `<div class="card">
       <h3 style="margin-top:0">Editar mi perfil público (Red Social)</h3>
       <p class="hint" style="margin-top:0">Todos los voluntarios aprobados y RR. HH. pueden ver tu perfil público. Nunca se muestran tu DNI, correo, WhatsApp ni domicilio.</p>
@@ -1943,7 +1946,12 @@
       <input id="pr_int" autocomplete="off" maxlength="300" placeholder="Ej: Biología, divulgación, programación, educación..." value="${esc(intVal)}" oninput="SapevPortal.setDraft('interests',this.value)">
       <label>Enlaces públicos (Instagram, LinkedIn, ORCID, etc. — uno por línea)</label>
       <textarea id="pr_lk" maxlength="400" style="min-height:70px" placeholder="https://..." oninput="SapevPortal.setDraft('links',this.value)">${esc(lkVal)}</textarea>
-      <div class="info-b" style="margin-top:12px;font-size:13px">🎂 Tu cumpleaños (solo día y mes, sin el año) aparece de forma automática en tu perfil público de Red Social y en el Calendario compartido de voluntarios.</div>
+      <div class="info-b" style="margin-top:12px;font-size:13px">
+        <label class="chk" style="margin:0;cursor:pointer">
+          <input id="pr_show_bday" type="checkbox" ${showBdayVal ? "checked" : ""} onchange="SapevPortal.setDraft('showBirthday',this.checked,true)">
+          <span>Mostrar mi cumpleaños (solo día y mes, sin el año) en mi perfil público y en el Calendario compartido.</span>
+        </label>
+      </div>
       <div class="row" style="justify-content:flex-start"><button type="button" class="btn v" onclick="SapevPortal.savePublicProfile()" ${ui.busy ? "disabled" : ""}>${ui.busy ? "Guardando..." : "Guardar perfil público"}</button></div>
     </div>`;
   }
@@ -2098,7 +2106,7 @@
       <h2 style="margin:0">Calendario Compartido</h2>
       <button type="button" class="btn v" onclick="SapevPortal.toggleCalAdd()">${ui.calAddOpen ? "Cerrar formulario" : "+ Agregar fecha"}</button>
     </div>
-    <p class="hint" style="margin:4px 0 10px">Los cumpleaños de todos los voluntarios se publican automáticamente en el Calendario y en Red Social (solo día y mes, sin el año).${!isStaff ? " Tus tareas/actividades personales también se muestran aquí solo para vos." : ""} Las horas se muestran según tu residencia: <b>${esc(shortTzCity(viewerTz))} (${esc(viewerTzOff)})</b>.</p>
+    <p class="hint" style="margin:4px 0 10px">Los cumpleaños se muestran en el Calendario y en Red Social (solo día y mes, sin el año) salvo para quienes lo desactiven en su perfil.${!isStaff ? " Tus tareas/actividades personales también se muestran aquí solo para vos." : ""} Las horas se muestran según tu residencia: <b>${esc(shortTzCity(viewerTz))} (${esc(viewerTzOff)})</b>.</p>
     ${ui.notice ? `<div class="ok-b">${esc(ui.notice)}</div>` : ""}
     ${ui.error ? `<div class="err">${esc(ui.error)}</div>` : ""}
     ${addForm}
@@ -2850,7 +2858,7 @@
         bio: ui.drafts.bio !== null ? ui.drafts.bio : (myProf.bio || ""),
         interests: ui.drafts.interests !== null ? ui.drafts.interests : (myProf.interests || ""),
         links: ui.drafts.links !== null ? ui.drafts.links : (myProf.links || ""),
-        showBirthday: true,
+        showBirthday: ui.drafts.showBirthday !== null ? Boolean(ui.drafts.showBirthday) : (myProf.showBirthday !== false),
       };
       ui.busy = true;
       ui.notice = "";
@@ -2862,6 +2870,7 @@
           ui.drafts.bio = null;
           ui.drafts.interests = null;
           ui.drafts.links = null;
+          ui.drafts.showBirthday = null;
           ui.notice = "Tu perfil público fue guardado.";
         } else {
           ui.error = "No se pudo guardar tu perfil público.";
