@@ -1,11 +1,11 @@
-const CACHE_NAME = "sapev-shell-v40";
+const CACHE_NAME = "sapev-shell-v41";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./sapev-geo.js",
   "./sapev-flags.js",
-  "./sapev-i18n.js",
-  "./sapev-portal.js",
+  "./sapev-i18n.js?v=4",
+  "./sapev-portal.js?v=13",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
@@ -34,6 +34,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith("/firebase-applet-config.json")) return;
+  if (url.pathname.endsWith("/sapev-firebase.js")) return;
   if (url.pathname.toLowerCase().endsWith(".pdf")) return;
 
   const isStaticAsset =
@@ -47,7 +48,8 @@ self.addEventListener("fetch", (event) => {
       caches.match(req).then((cached) => {
         if (cached) return cached;
         return fetch(req).then((res) => {
-          if (res && res.status === 200) {
+          const cc = String(res && res.headers ? (res.headers.get("cache-control") || "") : "").toLowerCase();
+          if (res && res.status === 200 && !cc.includes("no-store")) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
           }
@@ -58,11 +60,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first (revalidating HTTP cache) for HTML and app scripts so updates arrive right away
+  // Network-first (revalidating HTTP cache) for HTML and app scripts; respect Cache-Control: no-store
   event.respondWith(
     fetch(req, { cache: "no-cache" })
       .then((res) => {
-        if (res && res.status === 200) {
+        const cc = String(res && res.headers ? (res.headers.get("cache-control") || "") : "").toLowerCase();
+        if (res && res.status === 200 && !cc.includes("no-store")) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }

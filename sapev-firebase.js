@@ -153,18 +153,8 @@ function handleFirestoreError(error, operationType, path, authInst = applicantAu
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(applicantDb, "test", "connection"));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration.");
-    }
-  }
-}
-if (typeof window !== "undefined") {
-  testConnection();
-}
+// Connectivity is validated naturally by the public config/convocatoria and config/presence_summary listeners;
+// avoid probing a denied test/connection document on every page load.
 
 async function sha256Hex(value) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value ?? "")));
@@ -1477,6 +1467,9 @@ export const SapevCloud = {
   async wipeAllTestData() {
     if (!state.staffRole.isAdmin || !state.staffUser) {
       throw new Error("Solo el Administrador C1 puede limpiar los datos de prueba.");
+    }
+    if (!cfg || cfg.allowDestructiveWipe !== true) {
+      throw new Error("Operación bloqueada en producción para proteger las inscripciones reales existentes.");
     }
     const MAX_ROUNDS = 25;
     let deletedApps = 0;

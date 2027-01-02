@@ -98,4 +98,20 @@ assert.ok(/async signOutApplicant\(\) \{\s*await this\.clearPresence\("applicant
 assert.ok(indexHtml.includes('id="presenceBar"') && indexHtml.includes("Personal Activo") && indexHtml.includes("numEl.textContent ="), "index.html must render Personal Activo safely via textContent");
 assert.ok(read("sapev-portal.js").includes("getPresenceInfo") && read("sapev-portal.js").includes("Últ. vez "), "sapev-portal.js must provide WhatsApp-style last-seen formatting");
 
-console.log("ALL_SECURITY_UNIT_TESTS_PASSED (13/13)");
+// 14. Production data protection: mass wipe locked in UI and backend helper
+assert.ok(fbJs.includes("cfg.allowDestructiveWipe !== true"), "wipeAllTestData must be blocked unless explicitly enabled");
+assert.ok(!indexHtml.includes('id="wc"') && !indexHtml.includes("cloud.wipeAllTestData()"), "Production Admin UI must not expose mass-wipe trigger");
+assert.ok(indexHtml.includes("Protección de datos de producción"), "Production protection banner must be shown to C1 Admin");
+
+// 15. Cryptographic code generation, qrUrl protocol check, and no denied test/connection probe
+assert.ok(!fbJs.includes('doc(applicantDb, "test", "connection")'), "Must not probe denied test/connection document on load");
+assert.ok(indexHtml.includes("crypto.getRandomValues(new Uint32Array(1))"), "New SAPEV codes must use crypto.getRandomValues");
+assert.ok(indexHtml.includes("!/^https?:\\/\\//i.test(rawQrUrl)"), "edit() must validate qrUrl protocol");
+
+// 16. Service worker respects no-store and excludes sapev-firebase.js from Cache Storage
+const swJs = read("sw.js");
+assert.ok(swJs.includes('url.pathname.endsWith("/sapev-firebase.js")'), "sw.js must bypass sapev-firebase.js");
+assert.ok(swJs.includes('!cc.includes("no-store")'), "sw.js must not cache responses marked no-store");
+assert.ok(swJs.includes("./sapev-i18n.js?v=4") && swJs.includes("./sapev-portal.js?v=13"), "sw.js precache URLs must match index.html query versions");
+
+console.log("ALL_SECURITY_UNIT_TESTS_PASSED (16/16)");

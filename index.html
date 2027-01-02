@@ -797,7 +797,7 @@ function auditPanel(){return `<div class="card scr"><h3 style="margin-top:0">Reg
 function canal(a,k,t){const L=a[k]||[];if(!L.length)return"";return `<div class="card"><h3 style="margin-top:0">${t}</h3>${L.map((x,i)=>`<div class="msg t"><span data-no-i18n="1">${esc(x.t)}</span><br><span class="hint">${fmt(x.at)}</span>${x.name?`<br><button class="btn l" data-code="${esc(a.code)}" data-k="${esc(k)}" data-i="${i}" onclick="bajaC(this.dataset.code,this.dataset.k,Number(this.dataset.i))">Descargar ${esc(x.name)}</button>`:""}</div>`).join("")}</div>`}
 function canalRH(a,k,t,f){const L=a[k]||[];return `<div class="card"><h3 style="margin-top:0">${t}</h3>${L.map(x=>`<div class="msg t"><span data-no-i18n="1">${esc(x.t)}</span> <span class="hint">${fmt(x.at)} · ${esc(x.u)}${x.name?" · "+esc(x.name):""}</span></div>`).join("")}<textarea id="tx_${k}" placeholder="Texto que verá el voluntario"></textarea>${f?`<input type="file" id="fl_${k}" accept="image/*,application/pdf">`:""}<div class="row"><button class="btn v" onclick="envC('${k}',${f?1:0})">Enviar al voluntario</button></div></div>`}
 async function envC(k,f){const a=SEL(),t=$("tx_"+k).value.trim(),fl=f&&$("fl_"+k).files[0];if(!t&&!fl)return;if(fl&&fl.size>2500*1024)return showToast("Máximo 2500 KB.","err");a[k]=a[k]||[];const o={t:t||fl.name,at:Date.now(),u:V.who.cup};if(fl){o.name=fl.name;o.type=fl.type;await fput(a.code+"|"+k+a[k].length,fl)}a[k].push(o);log(a,(k=="san"?"Sanción":"Certificación")+" enviada");save();render(true)}
-async function bajaC(c,k,i){const b=await fget(c+"|"+k+i);if(!b)return showToast("Archivo no encontrado en este dispositivo.","err");const l=document.createElement("a");l.href=URL.createObjectURL(b);l.download=((DB.apps.find(x=>x.code==c)[k][i]).name)||"archivo";l.click()}
+async function bajaC(c,k,i){const b=await fget(c+"|"+k+i);if(!b)return showToast("Archivo no encontrado en este dispositivo.","err");const u=URL.createObjectURL(b),l=document.createElement("a");l.href=u;l.download=((DB.apps.find(x=>x.code==c)[k][i]).name)||"archivo";l.click();setTimeout(()=>{try{URL.revokeObjectURL(u)}catch(_e){}},1500)}
 function histRH(a){a.hh=a.hh||[];return `<div class="card"><h3 style="margin-top:0">Historial histórico interno (solo RR. HH.)</h3>${a.hh.map(x=>`<p><span class="hint">${fmt(x.at)} · ${esc(x.u)}</span><br>${esc(x.t)}</p>`).join("")||'<p class="hint">Sin registros.</p>'}<textarea id="hhx" placeholder="Participación o comentario interno"></textarea><div class="row"><button class="btn v" onclick="addHH()">Registrar</button></div></div>`}
 function addHH(){const a=SEL(),t=$("hhx").value.trim();if(!t)return;a.hh.push({t,at:Date.now(),u:V.who.cup});log(a,"Historial interno: registro agregado");save();render(true)}
 function fnAge(v){const e=$("agev");if(e)e.value=/^(19|20)\d\d-/.test(v)?age(v):""}
@@ -842,7 +842,7 @@ render();
 </script>
 <script>render(true);</script>
 <script src="./sapev-portal.js?v=13"></script>
-<script type="module" src="./sapev-firebase.js?v=36" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
+<script type="module" src="./sapev-firebase.js?v=37" onerror="window.SapevCloudError='No se pudo descargar sapev-firebase.js desde este navegador.';window.dispatchEvent(new CustomEvent('sapev:cloud-error',{detail:window.SapevCloudError}))"></script>
 <script>
 (()=>{
   const renderOrig = render;
@@ -1967,16 +1967,9 @@ render();
 
   window.verifyWipeCode = async () => {
     if (!staffRole.isAdmin) return;
-    const v = ($("wc")?.value || "").trim();
-    const res = await verifyAdminReauth(v);
+    wipeVerified = false;
     const m = $("wm");
-    if (!res.ok) {
-      wipeVerified = false;
-      showBoxMsg(m, "err", res.error || "Código de autorización incorrecto.");
-      return;
-    }
-    wipeVerified = true;
-    if (m) m.innerHTML = '<div class="ok-b">Código válido. Esta acción borrará todas las postulaciones, mensajes, documentos, certificaciones, sanciones, candados, chat grupal de voluntarios y verificaciones QR de prueba. El <b>historial de auditoría es inborrable</b> y se preserva siempre junto con los accesos de C1-ADMIN, RR. HH. y el estado de convocatorias.</div><div class="row" style="justify-content:flex-start"><button class="btn r" onclick="confirmWipeTestData()" ' + (cloudBusy ? "disabled" : "") + '>Sí, borrar todos los datos de prueba</button><button class="btn l" onclick="cancelWipeTestData()">Cancelar</button></div>';
+    showBoxMsg(m, "err", "Operación bloqueada en producción para proteger las inscripciones reales existentes.");
   };
 
   window.cancelWipeTestData = () => {
@@ -1985,34 +1978,10 @@ render();
   };
 
   window.confirmWipeTestData = async () => {
-    if (!wipeVerified || !cloud || !staffRole.isAdmin || !staffUser) return;
-    cloudBusy = true;
-    staffErr = "";
-    staffMsg = "";
+    if (!staffRole.isAdmin) return;
+    wipeVerified = false;
+    staffErr = "Operación bloqueada en producción para proteger las inscripciones reales existentes.";
     render(true);
-    try {
-      const res = await cloud.wipeAllTestData();
-      staffApps = [];
-      remoteChat = [];
-      remoteVolChat = [];
-      remoteVolChatStaff = [];
-      remoteAudit = [];
-      staffDetailCache = {};
-      localWiped = true;
-      wipeVerified = false;
-      V.sel = null;
-      V.vk = null;
-      fullEditCode = "";
-      emailEditCode = "";
-      resetConfirmCode = "";
-      const warn = res.failedCount ? ` (${res.failedCount} elemento(s) no se pudieron borrar; reintentá si quedaron restos)` : "";
-      staffMsg = `Datos de prueba eliminados (${res.deletedApps} postulación(es), ${res.deletedChat} mensaje(s) RH, ${res.deletedVolChat || 0} mensaje(s) voluntarios, ${res.deletedPubCreds || 0} QR público(s)). El historial de auditoría se preservó intacto${warn}.`;
-    } catch (e) {
-      staffErr = e instanceof Error ? e.message : "No se pudieron limpiar todos los datos de prueba.";
-    } finally {
-      cloudBusy = false;
-      render(true);
-    }
   };
 
   window.cloudSignOutApplicant = async () => {
@@ -3065,7 +3034,10 @@ render();
       }
 
       window.__lastSendAttempt = Date.now();
-      const code = "SAPEV-" + String(Math.floor(Math.random() * 900000 + 100000));
+      const rndNum = (typeof crypto !== "undefined" && crypto.getRandomValues)
+        ? (crypto.getRandomValues(new Uint32Array(1))[0] % 900000) + 100000
+        : Math.floor(Math.random() * 900000 + 100000);
+      const code = "SAPEV-" + String(rndNum);
       const appObj = {
         code, f, at: Date.now(), res: "", et: ["P", "P", "P"],
         cat: "", cup: "", cargos: "", rot: "", qrUrl: "", qrImg: "",
@@ -3219,7 +3191,13 @@ render();
     a.rot = $("e8").value;
     if ($("e9")) f.credFlag = $("e9").value;
     a.cargos = $("e6").value;
-    a.qrUrl = $("e7").value.trim();
+    const rawQrUrl = ($("e7")?.value || "").trim();
+    if (rawQrUrl && !/^https?:\/\//i.test(rawQrUrl)) {
+      staffErr = "El enlace QR debe comenzar con https:// o http:// (o quedar vacío).";
+      render(true);
+      return;
+    }
+    a.qrUrl = rawQrUrl;
     const keys = ["f", "cat", "cup", "rot", "cargos", "qrUrl"];
     if (g) {
       if (!a.cat) {
@@ -4252,12 +4230,9 @@ render();
           </div>`
         : "";
       const wipePanel = adm
-        ? `<div class="card" style="border-color:#f3c7c7">
-            <h3 style="margin-top:0;color:#b42318">Limpiar datos de prueba (iniciar desde cero)</h3>
-            <p class="hint">Elimina todas las postulaciones, archivos, mensajes, sanciones, certificaciones, candados, chat interno, chat grupal de voluntarios y verificaciones QR públicas de prueba. <b>Preserva siempre el historial de auditoría (inborrable)</b>, los accesos de C1-ADMIN, las claves de RR. HH. y la configuración de convocatorias. Requiere el código de autorización C1.</p>
-            <input id="wc" type="password" autocomplete="off" placeholder="Código de autorización C1">
-            <div class="row" style="justify-content:flex-start"><button class="btn r" onclick="verifyWipeCode()" ${cloudBusy ? "disabled" : ""}>Verificar código</button></div>
-            <div id="wm"></div>
+        ? `<div class="card" style="border-color:var(--ok-bd)">
+            <h3 style="margin-top:0;color:var(--vd)">Protección de datos de producción</h3>
+            <p class="hint" style="margin-bottom:0">El borrado masivo («Limpiar datos de prueba») está <b>bloqueado en producción</b> para proteger íntegramente las inscripciones reales, documentos, historiales y cuentas activas.</p>
           </div>`
         : "";
       const rhSec = (window.SapevPortal && window.SapevPortal.getState().rhSection) || "panel";
