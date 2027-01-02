@@ -763,14 +763,14 @@
     if (hr < 24) return `Hace ${hr} h`;
     const d = Math.floor(hr / 24);
     if (d < 30) return `Hace ${d} d`;
-    return new Date(ts).toLocaleDateString("es-AR", { day: "2-digit", month: "short" });
+    return new Date(ts).toLocaleDateString(window.SapevI18n ? window.SapevI18n.getDateLocale() : "es-AR", { day: "2-digit", month: "short" });
   }
 
   const PRESENCE_ONLINE_WINDOW_MS = 240000;
 
   function fmtClockHm(ms) {
     try {
-      return new Date(ms).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
+      return new Date(ms).toLocaleTimeString(window.SapevI18n ? window.SapevI18n.getDateLocale() : "es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
     } catch (_e) {
       const d = new Date(ms);
       return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
@@ -812,8 +812,8 @@
     if (days < 7) {
       return { status: "offline", label: `Últ. vez hace ${days} d`, shortLabel: `hace ${days} d`, lastSeenMs: lastMs };
     }
-    const dStr = new Date(lastMs).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const dShort = new Date(lastMs).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
+    const dStr = new Date(lastMs).toLocaleDateString(window.SapevI18n ? window.SapevI18n.getDateLocale() : "es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+    const dShort = new Date(lastMs).toLocaleDateString(window.SapevI18n ? window.SapevI18n.getDateLocale() : "es-AR", { day: "2-digit", month: "2-digit" });
     return { status: "offline", label: `Últ. vez el ${dStr}`, shortLabel: dShort, lastSeenMs: lastMs };
   }
 
@@ -868,7 +868,7 @@
       const el = document.getElementById("portalClock");
       if (!el) return;
       try {
-        el.textContent = new Date().toLocaleString("es-AR", {
+        el.textContent = new Date().toLocaleString(window.SapevI18n ? window.SapevI18n.getDateLocale() : "es-AR", {
           timeZone: "America/Argentina/Buenos_Aires",
           weekday: "short",
           day: "2-digit",
@@ -878,7 +878,7 @@
           second: "2-digit",
         });
       } catch (_e) {
-        el.textContent = new Date().toLocaleTimeString("es-AR");
+        el.textContent = new Date().toLocaleTimeString(window.SapevI18n ? window.SapevI18n.getDateLocale() : "es-AR");
       }
     };
     tick();
@@ -1565,7 +1565,7 @@
                   <span>${catBadgeHtml(c.authorCat, CAT, esc)}<b>${esc(c.authorName || "Voluntario/a")}</b></span>
                   <span class="hint">${timeAgo(c.at)}${cCanDel ? ` <button type="button" class="doc-rm" data-pid="${esc(p.id)}" data-cid="${esc(c.id)}" data-cnt="${Number(p.commentsCount) || 0}" onclick="SapevPortal.delComment(this.dataset.pid,this.dataset.cid,Number(this.dataset.cnt))">Eliminar</button>` : ""}</span>
                 </div>
-                <div style="margin-top:3px">${esc(c.text || "")}</div>
+                <div style="margin-top:3px" data-no-i18n="1">${esc(c.text || "")}</div>
               </div>`;
             }).join("") || `<p class="hint" style="margin:4px 0">Sé el primero en comentar.</p>`}
             <div class="chat-composer">
@@ -1733,7 +1733,7 @@
             : "";
           return `<div class="vchat-msg ${own ? "own" : ""} ${ret ? "retracted" : ""}">
             <div class="vchat-meta"><span><b>${esc(own ? "Vos" : (m.senderName || activePeer.name))}</b></span><span>${timeAgo(m.at)}</span></div>
-            <div>${ret ? "🚫 Mensaje anulado" : esc(m.t || "")}</div>
+            <div>${ret ? "🚫 Mensaje anulado" : `<span data-no-i18n="1">${esc(m.t || "")}</span>`}</div>
             ${unsend}
           </div>`;
         }).join("") || `<p class="hint" style="margin:8px">Iniciá la conversación con <b>${esc(activePeer.name)}</b>.</p>`)
@@ -1885,7 +1885,7 @@
         const sDot = !own && m.senderUid ? `<span class="wa-inline-dot ${getPresenceInfo(ctx.presence, m.senderUid).status === "online" ? "on" : "off"}" data-presence-dot-uid="${esc(m.senderUid)}"></span>` : "";
         return `<div class="vchat-msg ${own ? "own" : ""} ${ret ? "retracted" : ""}">
           <div class="vchat-meta"><span style="display:inline-flex;align-items:center;gap:4px">${own ? "<b>Vos</b>" : `${sDot}${catBadgeHtml(m.senderCat, CAT, esc)}<b>${esc(m.senderName || "Voluntario/a")}</b>`}</span><span>${timeAgo(m.at)}</span></div>
-          <div>${ret ? "🚫 Mensaje anulado" : esc(m.t || "")}</div>
+          <div>${ret ? "🚫 Mensaje anulado" : `<span data-no-i18n="1">${esc(m.t || "")}</span>`}</div>
           ${unsend}
         </div>`;
       }).join("") || `<p class="hint" style="margin:8px">Aún no hay mensajes en <b>${esc(activeGroup.name || "este grupo")}</b>. ¡Escribí el primero!</p>`;
@@ -2409,6 +2409,7 @@
       { id: "calendario", icon: "📅", label: "Calendario" },
       { id: "tareas", icon: "✅", label: "Tareas", badge: pendingTasks },
       { id: "datos", icon: "📋", label: "Mis Datos" },
+      { id: "config", icon: "⚙️", label: "Configuración" },
     ];
 
     let content = "";
@@ -2417,6 +2418,7 @@
     else if (ui.portalTab === "perfil") content = renderSocialSection(ctx);
     else if (ui.portalTab === "calendario") content = renderCalendarSection(ctx);
     else if (ui.portalTab === "tareas") content = renderVolunteerTasksSection(ctx);
+    else if (ui.portalTab === "config") content = window.SapevI18n ? window.SapevI18n.renderSettingsCard({ showPrefs: true }) : `<div class="card"><p class="hint">Configuración no disponible.</p></div>`;
     else content = `${bellHtml || ""}${switcherHtml || ""}${misDatosHtml || ""}`;
 
     if (ui.portalTab === "principal") {

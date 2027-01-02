@@ -1,9 +1,10 @@
-const CACHE_NAME = "sapev-shell-v35";
+const CACHE_NAME = "sapev-shell-v40";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./sapev-geo.js",
   "./sapev-flags.js",
+  "./sapev-i18n.js",
   "./sapev-portal.js",
   "./manifest.webmanifest",
   "./icon-192.png",

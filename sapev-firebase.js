@@ -529,7 +529,7 @@ function parseArDateTimeMs(dateStr, timeStr, fallbackTime = "00:00") {
 function fmtArDateTime(ms) {
   if (!ms || !Number.isFinite(ms)) return "";
   try {
-    return new Date(ms).toLocaleString("es-AR", {
+    return new Date(ms).toLocaleString(typeof window !== "undefined" && window.SapevI18n ? window.SapevI18n.getDateLocale() : "es-AR", {
       timeZone: "America/Argentina/Buenos_Aires",
       day: "2-digit",
       month: "2-digit",
